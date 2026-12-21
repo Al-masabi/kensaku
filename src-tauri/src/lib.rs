@@ -480,6 +480,7 @@ pub fn run() {
         daemon: daemon_client,
     };
 
+    #[cfg(not(target_os = "android"))]
     let shortcut_str = config.shortcut.clone();
 
     let builder = tauri::Builder::default()

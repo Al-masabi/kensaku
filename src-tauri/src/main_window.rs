@@ -98,6 +98,8 @@ const BUSY_RETRY_DELAYS: [std::time::Duration; 3] = [
 
 fn present(window: &WebviewWindow) {
     let _ = window.show();
+    // Desktop-only: Android activities are never minimized.
+    #[cfg(not(target_os = "android"))]
     let _ = window.unminimize();
     let _ = window.set_focus();
 }
@@ -118,6 +120,18 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = crate::config::KensakuConfig::load();
     let in_setup = !config.is_setup_complete;
     let launcher = !in_setup && config.app_mode != "app";
+    // Desktop keeps the full window styling below. On Android the "window" is
+    // the activity's webview: it is always full-screen, has no decorations,
+    // taskbar or always-on-top (ANDROID_PLAN §2.9 #63), so the builder runs
+    // with just a title there.
+    #[cfg(target_os = "android")]
+    let window = {
+        let _ = launcher;
+        WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+            .title("Kensaku")
+            .build()?
+    };
+    #[cfg(not(target_os = "android"))]
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Kensaku")
         .inner_size(920.0, 640.0)
@@ -176,10 +190,18 @@ pub fn apply_mode(window: &WebviewWindow, app_mode: &str) {
     // user's chosen mode would be ignored until the next launch.
     let setup_complete = crate::config::KensakuConfig::load().is_setup_complete;
     let launcher = app_mode != "app" && setup_complete;
-    let _ = window.set_decorations(!launcher);
-    let _ = window.set_skip_taskbar(launcher);
-    let _ = window.set_always_on_top(launcher);
-    let _ = window.set_visible_on_all_workspaces(launcher);
+    // Desktop-only window chrome (ANDROID_PLAN §2.9 #63): an Android activity
+    // is always full-screen and cannot hide from a taskbar or float above
+    // other windows, so `app_mode` has nothing to apply there.
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = window.set_decorations(!launcher);
+        let _ = window.set_skip_taskbar(launcher);
+        let _ = window.set_always_on_top(launcher);
+        let _ = window.set_visible_on_all_workspaces(launcher);
+    }
+    #[cfg(target_os = "android")]
+    let _ = (window, launcher);
 }
 
 /// Tells the user why the app has no window, even when release builds run
