@@ -37,16 +37,28 @@ jobs:
 
       - name: Install Android SDK components
         run: |
-          SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          SDKMGR="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -n 1)"
+          if [ -z "$SDKMGR" ]; then
+            echo "::error::sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
           yes | "$SDKMGR" --licenses > /dev/null || true
-          # compileSdk/targetSdk come from src-tauri/gen/android/app/build.gradle.kts.
-          "$SDKMGR" "platforms;android-37"
+          # compileSdk is 36 (see ci/android/overlay/app/build.gradle.kts);
+          # android-37 is not in the stable SDK channel yet. AGP can auto-download
+          # the exact platform later (licenses are accepted above), this warms it.
+          for pkg in "platforms;android-36" "platforms;android-35"; do
+            if "$SDKMGR" "$pkg"; then
+              echo "::notice::SDK platform installed: $pkg"
+              break
+            fi
+          done
           # The Rust cross toolchain needs at least one NDK. The runner image
           # ships several; only install one when none is present.
           if [ -z "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
             "$SDKMGR" "ndk;27.0.12077973"
           fi
-          ls "$ANDROID_HOME/ndk"
+          echo "NDK versions present:"; ls "$ANDROID_HOME/ndk"
+          echo "Platforms present:"; ls "$ANDROID_HOME/platforms"
 
       - name: Export NDK toolchain for C dependencies (rusqlite, tree-sitter)
         run: |
