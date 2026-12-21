@@ -15,19 +15,28 @@ pub mod ocr_indra;
 pub mod preview;
 pub mod query;
 pub mod search;
+// Desktop-only: the tray icon bytes live in the shell-integration module;
+// Android replaces the tray with Quick Settings tiles (ANDROID_PLAN §2.9).
+#[cfg(not(target_os = "android"))]
 pub mod tray_icon;
 pub mod util;
 
 use config::KensakuConfig;
 use indexer::IndexerManager;
 use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
+use tauri::Manager;
+#[cfg(not(target_os = "android"))]
 use tauri::{
-    Manager,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+// Desktop-only: the global summon shortcut (e.g. Alt+Space). Android uses a
+// Quick Settings tile, a home-screen widget and app shortcuts instead
+// (ANDROID_PLAN §2.9).
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub struct AppState {
@@ -473,20 +482,26 @@ pub fn run() {
 
     let shortcut_str = config.shortcut.clone();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        main_window::toggle(app);
-                    }
-                })
-                .build(),
-        )
+        .plugin(tauri_plugin_updater::Builder::new().build());
+
+    // Desktop-only: the global summon shortcut has no Android equivalent —
+    // the Quick Settings tile and the widget replace it (ANDROID_PLAN §2.9).
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(move |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    main_window::toggle(app);
+                }
+            })
+            .build(),
+    );
+
+    builder
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             commands::search,
@@ -585,6 +600,8 @@ pub fn run() {
 
             // 1. Register global shortcut (e.g. Alt+Space). The summon shortcut
             // only makes sense in launcher mode; full-app mode stays open.
+            // Desktop-only: Android has no global shortcut (ANDROID_PLAN §2.9).
+            #[cfg(not(target_os = "android"))]
             if config.app_mode == "launcher" {
                 if let Ok(shortcut) = Shortcut::from_str(&shortcut_str) {
                     if let Err(e) = app.global_shortcut().register(shortcut) {
@@ -601,14 +618,19 @@ pub fn run() {
                 }
             }
 
-            // 2. Setup System Tray
+            // 2. Setup System Tray. Desktop-only: Android has no tray —
+            // Quick Settings tiles and app shortcuts replace it (§2.9).
+            #[cfg(not(target_os = "android"))]
             let show_item = MenuItem::with_id(app, "toggle", "Open Search", true, None::<&str>)?;
+            #[cfg(not(target_os = "android"))]
             let quit_item = MenuItem::with_id(app, "quit", "Quit Kensaku", true, None::<&str>)?;
+            #[cfg(not(target_os = "android"))]
             let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
             // Windows users expect a click on the tray icon to offer the
             // menu (Open / Quit), and a double-click to open. Elsewhere a
             // left click toggles the window and the menu is a right click.
+            #[cfg(not(target_os = "android"))]
             let mut tray_builder = TrayIconBuilder::with_id("main")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(cfg!(windows))
@@ -637,7 +659,7 @@ pub fn run() {
             // On Windows, pick the initial tray icon that matches the app theme so
             // the icon is visible on both light and dark taskbars.  Other platforms
             // keep the default window icon (Tauri picks the best size automatically).
-            #[cfg(windows)]
+            #[cfg(all(not(target_os = "android"), windows))]
             {
                 let icon_bytes = tray_icon::tray_icon_bytes(&config.theme);
                 if let Some(icon) =
@@ -646,11 +668,12 @@ pub fn run() {
                     tray_builder = tray_builder.icon(icon);
                 }
             }
-            #[cfg(not(windows))]
+            #[cfg(all(not(target_os = "android"), not(windows)))]
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
 
+            #[cfg(not(target_os = "android"))]
             let _ = tray_builder.build(app);
 
             // 3. Launcher mode starts in the background (tray, watcher and

@@ -1,0 +1,355 @@
+# Kensaku for Android — Porting Plan
+
+> Status: **draft, waiting for approval.** No implementation starts before this
+> plan is approved. This document is the contract for the port: every desktop
+> feature gets a verdict — **Port as-is**, **Adapt (how)**, or **Impossible on
+> Android (why)** — and any feature not in this table is out of scope.
+
+## 0. ملخص تنفيذي (Arabic executive summary)
+
+الهدف: نقل تطبيق Kensaku إلى أندرويد مع الحفاظ على الميزات، باستخدام دعم
+Tauri 2 للجوال وإعادة استخدام الكود الحالي (لا إعادة كتابة). أهم القرارات:
+
+- **البحث والفهرسة ومستخرجات الملفات** (PDF، Office، EPUB، ODF، RTF، البريد،
+  النصوص والأكواد) تنتقل كما هي — كود Rust خالص.
+- **OCR يعمل بالكامل على الجهاز**: ONNX Runtime مدمج (arm64) مع PP-OCRv6،
+  وحزم اختيارية، بما فيها OCR للعربية.
+- **واجهة باللمس** للهواتف (ليست نافذة سطح مكتب مصغّرة)، مع دعم **RTL** للعربية،
+  وبحث عربي، وOCR عربي.
+- **إذن التخزين**: نافذة أول تشغيل تطلب «الوصول لجميع الملفات» (مناسب
+  لتثبيت APK خارج Google Play) مع بديل SAF.
+- **البديل عن صينية النظام والاختصار العام**: بلاط إعدادات سريعة (Quick
+  Settings Tile)، وأداة شاشة رئيسية (Widget)، واختصارات التطبيق.
+- **MCP/HTTP محلي** على جهاز واحد فقط، **معطّل افتراضيًا**.
+- **البناء السطحي (desktop) يبقى يعمل**، والتراخيص MIT تبقى كما هي.
+- العمل يتم على فرع الجلسة `arena/bc53db66-kensaku` (Arena يثبّت اسم الفرع
+  لهذه الجلسة — لا يمكن تسميته `android`؛ يُمنع الدفع إلى `master`).
+- كل مرحلة تنتهي ببناء ناجح لـ **debug APK (arm64)** في GitHub Actions
+  + التزام (commit) + **تقرير بالعربية** ينتهي بقائمة «ما يجب تجربته على
+  هاتفك». لا ميزات وهمية؛ أي شيء غير مُختبر يُصرَّح به بوضوح.
+
+### التعديلات المعتمدة (مراجعة المستخدم — تُدمج في الجداول أدناه)
+
+1. **الأداة (Widget):** واجهات أندرويد لا تقبل نصًا مكتوبًا داخل الأداة —
+   therefore the widget is a **search-bar-shaped button** that opens the app
+   with the search field focused and the keyboard up (no query typing in the
+   widget itself).
+2. **بلاط Quick Settings:** بلاطان منفصلان — «فتح البحث» و«إيقاف/استئناف
+   الفهرسة» — بلا conf依赖 على «الإجراء الثانوي» (deprecated على أندرويد حديث).
+3. **التوقيع:** مفتاح debug واحد ثابت لكل بناءات CI (يُرتكَز في المستودع)،
+   حتى يمكن تثبيت كل APK جديد فوق القديم **بدون فقدان الفهرس**.
+4. **CI:** كلا المصنفَّين `android.yml` و`ci.yml` يعملان فعليًا على فرع
+   الجلسة (إضافة فرع الجلسة إلى مُشغِّلات `ci.yml`).
+5. **البحث بالمعنى بالعربية:** النموذج الحالي `potion-base-8M` **إنجليزي
+   فقط** — المقترح: `minishlab/potion-multilingual-128M` (انظر §2.11).
+6. **OCR العربي:** اختبار مبكر لنماذج PP-OCR العربية على صور عينة (بما فيها
+   ترتيب النص من اليمين لليسار)؛ Tesseract ليس مستحيلًا — بديل احتياطي
+   **Tesseract4Android** (مكتوب مضمّن) إذا كانت الجودة رديئة.
+7. **تقرير كل مرحلة** ينتهي بقائمة دقيقة لما يجب تجربته على الهاتف.
+
+## 1. Approach (how the port works)
+
+The desktop app is a Tauri 2 shell over a pure-Rust core (`kensaku_lib`):
+walker → extractors → SQLite metadata + in-memory arena + Tantivy + static
+embedding tables. **None of the search/index logic lives in the webview**, so
+the Android port reuses it wholesale. Only the shell and the OS integration
+change.
+
+| Layer | Desktop today | Android plan |
+|---|---|---|
+| Core (`indexer/`, `search/`, `query/`, `embed/`, `ocr/`, `ocr_indra/`, `preview/`, `agent/`) | Rust, OS-agnostic except noted below | **Reused as-is** behind `cfg(desktop)`/`cfg(mobile)` gates for the few OS-specific spots |
+| Shell | Tauri 2 desktop window + tray + global shortcut | Tauri 2 mobile (`src-tauri/gen/android`, generated at build time by `tools/android-prepare.mjs` from the CLI template pinned in `bun.lock` + a committed customization layer `ci/android/overlay/`), single-Activity, edge-to-edge, touch-first |
+| Storage access | Full filesystem | `MANAGE_EXTERNAL_STORAGE` ("All files access") requested in the setup flow — legitimate for a sideloaded APK, not for Play; SAF tree picker as the fallback and for narrow scopes |
+| Background work | In-process indexer + optional `kensaku-daemon` | In-app foreground service during scans + WorkManager periodic reconcile (battery-aware) |
+| OCR runtime | `ort` `load-dynamic` + system `libonnxruntime`, Tesseract fallback | `ort` `load-dynamic` with **bundled `libonnxruntime.so` (arm64) in `jniLibs`**, PP-OCRv6/Indra/Arabic packs downloaded on demand; Tesseract-as-a-binary is gone, with **Tesseract4Android (embedded library) as the contingency** if the Arabic spike (Phase 1b) shows poor PP-OCR quality (see table) |
+| Desktop conveniences | Tray, hotkey, autostart, updater, CLI/MCP/daemon | Replaced or gated (see table); Quick Settings tile + widget + app shortcuts instead of tray/hotkey |
+| Custom native code | NSIS hooks, Info.plist, manifest | A small Kotlin layer in the committed `ci/android/overlay/` (copied into `gen/android` by `tools/android-prepare.mjs` at build time): permission flow, TileServices, AppWidget, shortcuts, battery status, install-unknown-apps update flow |
+
+Key technical bets (each verified before the phase that depends on it is
+declared done):
+
+1. **The Rust core cross-compiles to `aarch64-linux-android`.** Everything in
+   `Cargo.toml` is pure Rust except `ort` (dynamic), `windows` (already
+   Windows-gated), and `libc`/`fs4`/`notify` (Unix-friendly). `rusqlite`
+   bundles SQLite and compiles with the NDK. `msg_parser`, `lopdf`, `zip`,
+   `quick-xml`, `tree-sitter-*`, `tantivy`, `nucleo-matcher`, `jwalk`,
+   `paddleocr_rs_onnx` (vendored) are Rust code — Android is just another
+   Linux target.
+2. **ONNX Runtime ships as `libonnxruntime.so` in the APK.** `ort`'s
+   `load-dynamic` dlopens it from the app's native library dir. This is the
+   same mechanism the desktop build uses (it already tolerates a missing
+   runtime by falling back). If dynamic loading fails on a device, OCR
+   degrades gracefully exactly like desktop does today — never crashes.
+3. **Tauri 2 mobile plugins** give us the dialog (SAF) picker, opener
+   (Intent-based open), and process APIs on Android; the desktop-only plugins
+   (`global-shortcut`, tray) compile out with target gates.
+
+## 2. Feature table — every desktop feature
+
+Legend: ✅ **Port as-is** · 🔧 **Adapt** (how) · ⛔ **Impossible on Android** (why) · ➕ **Android-only addition**.
+
+### 2.1 Search and ranking
+
+| # | Feature (desktop today) | Verdict | Detail |
+|---|---|---|---|
+| 1 | Fuzzy filename search (nucleo-matcher, char-bloom prefilter, top-k) | ✅ Port as-is | Pure Rust |
+| 2 | BM25 content search (Tantivy, schema v4) | ✅ Port as-is | Pure Rust; same schema, same folds |
+| 3 | Meaning/semantic search (static i8 embedding table, 240-token units, model_id tracking) | ✅ Port as-is | Table lookup + weighted mean; no GPU needed. Model files (~7.3 MiB table + tokenizer) download in setup, as on desktop |
+| 4 | Folded/substring fallback (trigram + look-alike normalization `0/o`, `m/rn`, …) | ✅ Port as-is | Pure Rust |
+| 5 | Typo-tolerant matching | ✅ Port as-is | Same tiers (this is the goal: name + content + meaning + typo) |
+| 6 | Rank fusion: RRF, exact/prefix name bonus, smooth recency, frecency, depth penalty, deterministic tie-break | ✅ Port as-is | Pure Rust |
+| 7 | Highlighted snippets (`get_snippets`) | ✅ Port as-is | Pure Rust |
+| 8 | Facet counts (categories, lang/size/time) over the full matched set | ✅ Port as-is | Computed in the core |
+| 9 | Exhaustive mode + agent cursors (`k1-`/`k2-`, `cursor_limit_reached`) | ✅ Port as-is | Pure Rust |
+| 10 | Version groups and near-identical screenshot bursts (dHash + OCR line overlap) | ✅ Port as-is | Pure Rust (visual pack optional, see #37) |
+| 11 | Optional "smart" ONNX embedding model (`smart-embeddings`) | 🔧 Adapt | Same `ort` dynamic-loading path as OCR; bundled `libonnxruntime.so` makes it work on device. Ship behind the same opt-in flag |
+
+### 2.2 Query language, natural language, filters, sorting
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 12 | Query grammar: `type:` `ext:` `in:` `path:` `modified:` `size:` `is:` `lang:` `name:` `content:` `re:` `mode:exhaustive`, quotes, `near[n]`, `-negation`, unknown-key-is-literal, parse hints | ✅ Port as-is | `query/` is pure Rust |
+| 13 | Natural-language dates: `today`, `yesterday`, `last week/month/year`, weekday names, `N days ago` | 🔧 Adapt | Core logic reused as-is (deterministic rules, chips). Arabic phrases are added in Phase 8 (`query/intent.rs` keyword tables get an Arabic set: «اليوم»، «أمس»، «الأسبوع الماضي»، …) |
+| 14 | Size/quality words (`big`, `tiny`, `under 5 MB`, `latest`, `biggest`, …) | 🔧 Adapt | Same as #13 — English as-is; Arabic vocabulary added in Phase 8 |
+| 15 | Aliases (Settings → Search → Aliases, OR-expansion chip) | ✅ Port as-is | Pure Rust + settings UI |
+| 16 | Interpretation chips (every inference removable) | ✅ Port as-is | Frontend logic reused |
+| 17 | Scope `@` folder picker (folded trie, exact > prefix > fuzzy) | 🔧 Adapt | Core trie as-is; the picker UI becomes a bottom sheet listing indexed roots + subfolders (touch-friendly) |
+| 18 | `/` command menu (`/images /pdf /docs /code /media /recent /errors /diagrams /dupes /reindex /doctor /settings`) | 🔧 Adapt | Same commands; menu becomes a touch bottom sheet with large rows |
+| 19 | Sorting: Best match, Newest, Oldest, Largest, Name (server-side before limit) | ✅ Port as-is | Pure Rust |
+| 20 | Filter semantics (OR within category row, AND against text; include/exclude) | 🔧 Adapt | Semantics as-is; **Alt-click → exclude** becomes a long-press / toggle button pair on touch (Alt-click remains for external keyboards) |
+| 21 | Load more / ranked pagination | 🔧 Adapt | As-is logic; infinite-scroll trigger on touch |
+| 22 | Query history, recent queries, `remember_query` | ✅ Port as-is | Pure Rust + UI |
+
+### 2.3 File formats and extraction
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 23 | PDF text (lopdf), incl. per-page timeout policy | ✅ Port as-is | Pure Rust |
+| 24 | Scanned PDFs → OCR page-by-page (`pdf_image`) | 🔧 Adapt | Same code; runs on the bundled ONNX runtime (see OCR section) |
+| 25 | Office: DOCX / PPTX / XLSX (zip + quick-xml) | ✅ Port as-is | Pure Rust |
+| 26 | EPUB and ODF (ODT) | ✅ Port as-is | Pure Rust — this covers the "ODF" requirement (ODT is the ODF text format indexed today) |
+| 27 | RTF | ✅ Port as-is | Pure Rust |
+| 28 | Email: `.eml` (mail-parser) and `.msg` (msg_parser/OLE) | ✅ Port as-is | Pure Rust; compile-verified on the NDK target in Phase 3 |
+| 29 | Parquet (snap/flate2/zstd/lz4 backends) | ✅ Port as-is | Pure Rust |
+| 30 | Delimited (CSV/TSV), Markdown | ✅ Port as-is | Pure Rust |
+| 31 | Text and code: 50+ extensions (rs/ts/tsx/js/jsx/py/go/json/sh/log/sql/…), tree-sitter symbols | ✅ Port as-is | Pure Rust C parsers via tree-sitter crates |
+| 32 | External extractor plugins (user-configured executables) | ⛔ Impossible | Android apps cannot spawn arbitrary helper executables; the config stays parsed but the section is hidden on Android with a note |
+| 33 | Content policy: 100 MB file cap, 4 MB text cap, 48 semantic units, per-file timeout, 3 retries, "pending" semantics | 🔧 Adapt | Policy reused; memory budgets (`util/budget.rs`) get lower mobile defaults (decode 192 MB, parse 128 MB) with the same env overrides |
+
+### 2.4 OCR (fully on-device — required)
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 34 | PP-OCRv6 tiny (det+rec+dict) via vendored `paddleocr_rs_onnx` + `ort` | 🔧 Adapt | Ships inside the APK: `libonnxruntime.so` (arm64) in `jniLibs`, `ort` `load-dynamic` loads it; model packs (~15 MB) download once in setup, exactly like desktop. On-device, offline afterwards |
+| 35 | Indra engine (higher-quality pack, ~27 MB, `rec` + `rec_cjk`) | 🔧 Adapt | Same mechanism as #34; downloadable pack |
+| 36 | Tesseract fallback + `eng.traineddata` picker | 🔧 Adapt | The Tesseract **binary** is gone, but Tesseract-as-a-library is possible: **Tesseract4Android** (embedded AAR + `ara.traineddata`). Contingency only — activated if the Phase 1b Arabic spike shows PP-OCR quality is poor (the CJK/Latin fallback chain ends at PP-OCRv6 otherwise). The desktop Tesseract option stays on desktop |
+| 37 | OCR image preprocessing (deskew, order, imageops in `ocr_indra/`) | ✅ Port as-is | Pure Rust |
+| 38 | OCR for screenshots & images indexed into content (toggle + re-scan on change) | ✅ Port as-is | Pure Rust orchestration |
+| 39 | **Arabic OCR** (new) | 🔧 Adapt | Concrete models: `arabic_PP-OCRv5_mobile_rec` (**7.6 MB**, 81.27% avg accuracy — better than `arabic_PP-OCRv3_mobile_rec` at 17.3 MB / 73.55%) with the language-agnostic PP-OCR det model; ONNX conversions exist via RapidOCR. Known RTL pitfalls the **Phase 1b spike** must measure: Paddle's Arabic dict reverses output strings (post-process must restore logical order), line visual→logical bidi reordering, Arabic-Indic digits ٠–٩ (v4 dict lacks ٠; v5 is fine), Latin words embedded in Arabic lines. Decision gate: poor quality → enable the Tesseract4Android contingency (#36). Tested on sample images early in CI, not at the Arabic phase |
+| 40 | Screenshot-burst comparison using OCR line overlap | ✅ Port as-is | Pure Rust |
+
+### 2.5 Indexing, scanning, background work (battery limits — required)
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 41 | Incremental indexing (size+mtime skip), rename tracking `(device, inode)` | ✅ Port as-is | ext4/FUSE report inode/dev; `metadata.db` logic untouched |
+| 42 | Walker (jwalk) + ignore presets + hidden skip + sensitive default-deny (`.ssh`, `.pem`, `.env*`, …) | ✅ Port as-is | Pure Rust |
+| 43 | File watcher (notify/inotify) + idle delta merge | 🔧 Adapt | inotify works on Android; watch the granted roots only. Plus a WorkManager periodic stat-reconcile as a safety net (watchers are unreliable when Doze suspends the process) |
+| 44 | Crawl modes `full` / `balanced` / `eco` with pacing | 🔧 Adapt | Modes reused; `util/power.rs` gets an Android implementation reading **BatteryManager** (via the Kotlin layer) instead of `/sys/class/power_supply`; eco mode also maps to WorkManager constraints (run heavy OCR/embedding only while charging when the user picks eco) |
+| 45 | Battery-aware pacing (`should_pace`, extraction throttle) | 🔧 Adapt | As above — this is the "respects battery limits" requirement; verified in Phase 3 |
+| 46 | Memory budgets (decode/parse/background semaphores) | 🔧 Adapt | Same code, lower defaults on mobile (#33) |
+| 47 | Search-first startup; background stat reconcile after first full scan | 🔧 Adapt | Same flow; on Android the first scan runs in a **foreground service** ("Indexing…" notification) so Android does not kill it; subsequent reconciles are WorkManager jobs |
+| 48 | Unavailable roots preserved (unplugged storage) | ✅ Port as-is | Same SQLite semantics; SAF trees that vanish behave like unmounted roots |
+| 49 | "Names only" per folder (never read/OCR/embed below it) | ✅ Port as-is | Pure Rust |
+| 50 | Cloud placeholder detection (OneDrive/iCloud sparse files) | ⛔ Impossible | Desktop-specific (Windows reparse points, APFS `SF_DATALESS`). Android SAF never exposes placeholder metadata; nothing to detect. The code stays compiled out on Android |
+| 51 | Thumbnails (320 px JPEG cache) + dimensions cache | ✅ Port as-is | Pure Rust (`image` crate) |
+| 52 | Pause indexing toggle | ✅ Port as-is | Reused; also surfaced on the Quick Settings tile (#89) |
+| 53 | Rebuild / re-index (`/reindex`, `rebuild_index`) | ✅ Port as-is | Pure Rust |
+
+### 2.6 UI — previews, views, themes, touch-first (required)
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 54 | Search-as-you-type results, ranked list | ✅ Port as-is | React frontend reused |
+| 55 | Grid view and list view toggle | 🔧 Adapt | Both kept; default on phones = list (readable), grid available; both become touch-sized (48 px+ targets), switch persists |
+| 56 | Light and dark themes | ✅ Port as-is | `useTheme` + CSS reused; respects Android system theme on first run |
+| 57 | Preview (Space): PDFs, images, text/code | 🔧 Adapt | Content rendering reused (`preview_jpeg`, text preview); invocation becomes tap-to-open bottom-sheet preview + "Open with" (Android Intent via `tauri-plugin-opener`) for anything external. Space remains for hardware keyboards |
+| 58 | File details dialog, hover details | 🔧 Adapt | Hover becomes tap → details sheet (hover does not exist on touch) |
+| 59 | Home: pinned files, recents, saved searches, suggested queries | ✅ Port as-is | Same commands (`get_home_data`, `toggle_pin`, …); layout adapts to vertical scroll |
+| 60 | Multi-select, copy/move files, context menu | 🔧 Adapt | Long-press to select, action bar for copy/move; same Rust commands (`copy_files`, `move_files`) |
+| 61 | Keyboard-first navigation (arrows, Enter to open, hotkeys) | 🔧 Adapt | Becomes **touch-first**: large targets, bottom sheets, swipe-to-dismiss, pull-to-refresh status. Keyboard shortcuts (Enter/Space/arrows/Alt-click) remain for hardware keyboards — not the primary path |
+| 62 | **Touch-first phone UI (not a shrunken desktop window)** (requirement) | ➕ Adapt pass | Dedicated mobile layout pass: bottom nav (Home/Search/Settings), full-width search bar with mic-less input, chips row scrollable horizontally, FABs, safe-area insets, edge-to-edge, larger fonts, no hover-only affordances, no window chrome assumptions. This is a design pass over the same components, not a rewrite |
+| 63 | Window mode picker (launcher vs desktop window), "keep running when closed", hide-to-tray | ⛔ Impossible | There are no windows/trays on Android. Settings hides these; the app is always a single full-screen Activity. The launcher-mode idea maps to "open straight into search" (search input auto-focused) — kept as a preference |
+| 64 | Duplicates modal (`/dupes`) | ✅ Port as-is | Pure Rust + modal → full-screen sheet on phone |
+| 65 | Help dialog + filter cheat sheet | 🔧 Adapt | Reused content; accessible from settings and an empty-search hint |
+| 66 | Virtualized grid/rows (VirtualGrid) | 🔧 Adapt | Reused; tuned for touch scroll (momentum, larger overscan) |
+| 67 | Sparkline / indexing banner / progress + ETA during scan | ✅ Port as-is | Reused; on Android the notification mirrors progress |
+| 68 | i18n English / Simplified Chinese / Russian | ✅ Port as-is | i18next as-is; system-language detection works on Android |
+
+### 2.7 Setup and settings
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 69 | Guided first-run setup (folders, exclusions, prefs, optional packs, first scan, Done) | 🔧 Adapt | Same steps + **storage permission step** (see §3): request "All files access" via the system settings intent (sideload-appropriate), fall back to SAF folder grants; setup explains why |
+| 70 | **Storage permission flow** (requirement) | ➕ Adapt | See §3 |
+| 71 | Folders: add/remove roots, drag-and-drop, Names-only switch | 🔧 Adapt | Drag-and-drop replaced by picker + "Add current folder"; Names-only kept |
+| 72 | Exclusion presets (Developer / Creative / All-round), custom dirs + extensions | ✅ Port as-is | Pure Rust + UI |
+| 73 | Search settings: thumbnails, layout, semantic toggle, OCR engine/language, crawl mode, pause, aliases, cheat sheet | 🔧 Adapt | As-is except OCR engine list (no Tesseract row) and crawl mode gains a battery hint |
+| 74 | Meaning search settings: model status, f32 table switch, queue depth, Re-embed, model files | 🔧 Adapt | Reused; downloads shown in MB with mobile data warning |
+| 75 | Agents settings: MCP config, one-click connect, HTTP token, CLI examples | 🔧 Adapt | See §2.8 — Android shows only the local HTTP toggle + token; CLI/connect sections hidden |
+| 76 | Health: Doctor checks | 🔧 Adapt | Same checks minus inotify-limit/desktop-autostart rows (or adapted: inotify still relevant), plus Android-specific rows (permission state, battery optimization exemption status) |
+| 77 | Stats for Nerds (p50/p95/p99, index composition, queue, RSS, model ids) | ✅ Port as-is | Pure Rust |
+| 78 | About: version, update controls + release notes, report an issue, Reset everything | 🔧 Adapt | Version/reset/report as-is; update controls see #82 |
+| 79 | Autostart / start at login + self-heal | ⛔ Impossible | Android has no login items. Replaced by: WorkManager background indexing after reboot (toggle, default off) and the tile/shortcut entry points. The autostart setting is hidden on Android |
+| 80 | Config file (`config.json`), `KENSAKU_DATA_DIR`, portable marker | 🔧 Adapt | `config.json` + `KENSAKU_DATA_DIR` semantics kept (data dir = app-specific external dir, shown in About). Portable marker is meaningless on Android — hidden |
+| 81 | Single-instance lock + `window.request` + `--toggle` | 🔧 Adapt | Android's `singleTask` launch mode + onNewIntent replaces it natively |
+| 82 | Auto-update (signed releases via `tauri-plugin-updater`) | 🔧 Adapt | Keep the update **check** (same endpoint, informational). APK install uses the system package installer intent (`REQUEST_INSTALL_PACKAGES` permission, sideload-appropriate). Update flow is **opt-in** and marked *untested on real devices* until Phase 9 |
+
+### 2.8 Agents: MCP / CLI / local HTTP (adapt where Android allows, off by default — required)
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 83 | `kensaku-cli` (`search`, `state`, `json` output) | ⛔ Impossible | No terminal, no way to install executables on the PATH. The local HTTP API (#85) exposes the same read-only search/state to tools on the same device (e.g. via ADB forward) |
+| 84 | MCP over stdio (`kensaku-cli mcp`) | ⛔ Impossible | MCP stdio servers are child processes of a desktop client; a phone app cannot be spawned as a stdio process |
+| 85 | Local HTTP/SSE MCP transport (`serve --port`, bearer token, `/mcp /health /search /events`) | 🔧 Adapt | Same `agent/http.rs` code, bound to **127.0.0.1 only**, started from a Settings toggle, **off by default** (requirement). Token in `http.token` as today. Reachable from a paired computer only through `adb forward`/`adb reverse` — documented. Never binds 0.0.0.0 |
+| 86 | One-click connect (writes Claude/Cursor config) | ⛔ Impossible | Those desktop clients' config files don't exist on the phone. Hidden on Android |
+| 87 | `kensaku-daemon` + JSON-RPC over UDS | ⛔ Impossible (and unnecessary) | Android has no second process model for this; the app process is the single index owner (same code path as Windows in-process mode) |
+| 88 | Read-only agent guarantees (no file mutation via MCP) | ✅ Port as-is | Same read-only handlers |
+
+### 2.9 Desktop shell items → Android replacements (required)
+
+| # | Desktop feature | Verdict | Android replacement |
+|---|---|---|---|
+| 89 | System tray (Open Search / Quit) | ⛔ Impossible | **Two Quick Settings tiles** (➕): *Tile 1 — Open Kensaku* (tap = open search) and *Tile 2 — Pause/Resume indexing* (tap toggles the indexing pause). No "secondary action" is used (the secondary-tap API is deprecated on modern Android); long-press opens app settings, which is the platform default |
+| 90 | Global hotkey (Alt+Space summon) | ⛔ Impossible | **Home-screen widget** (➕): a **search-bar-shaped button** (widgets cannot accept typed text — RemoteViews has no editable field), so tapping anywhere on it opens the app with the search field focused and the keyboard up. Plus the launcher app icon opening straight into search (auto-focus) |
+| 91 | Launcher mode summon/toggle semantics | ⛔ Impossible | **App shortcuts** (➕): long-press app icon → "Search", "Re-index", "Duplicates", "Settings" (static + dynamic shortcuts) |
+| 92 | Window chrome, resize, multiple modes | ⛔ Impossible | Full-screen single Activity with back-gesture semantics (back closes sheets first, then exits search to home view) |
+
+### 2.10 Maintenance, diagnostics, licensing
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 93 | Doctor (`/doctor`, on-demand checks, doctor actions) | 🔧 Adapt | As #76 |
+| 94 | Crash log (`crash.log`) | ✅ Port as-is | App-specific dir |
+| 95 | Reset everything (with retry dance) | ✅ Port as-is | Pure Rust |
+| 96 | Startup milestone log (`kensaku.log`) | ✅ Port as-is | Pure Rust |
+| 97 | Update-check privacy posture (no telemetry, no cloud search) | ✅ Port as-is | Same: only pack/model downloads + optional update check leave the device |
+| 98 | MIT license + original copyright notice (requirement) | ✅ Port as-is | `LICENSE` untouched ("Copyright © 2026 Yash Jangid" stays); `bundle.copyright` preserved; the About screen shows the same notice; new Kotlin code is added under the same MIT terms in the same repo |
+| 99 | Desktop build keeps working (requirement) | ✅ Port as-is | All Android-specific code is `cfg`-gated or in `gen/android`; existing CI (`ci.yml`) stays green and keeps running on every PR; every phase must keep it green |
+
+### 2.11 Arabic (requirement — RTL, Arabic search, Arabic OCR)
+
+| # | Feature | Verdict | Detail |
+|---|---|---|---|
+| 100 | Arabic interface, RTL layout | 🔧 Adapt | New `ar` locale (all 10 namespaces like en/zh/ru); `dir="rtl"` driven by i18next language; CSS audit: Tailwind logical properties (`ms-`/`me-`/`ps-`/`pe-`), mirrored icons where needed, no hard-coded left/right in components (grep-enforced) |
+| 101 | Arabic text search (documents + filenames) | 🔧 Adapt | Arabic is whitespace-delimited so the simple tokenizer already segments it, but quality needs: diacritic/tatweel stripping, alef/hamza/taa-marbuta normalization in the **folded** tier and a normalizing form for the exact tier (query and document side symmetric), plus Arabic-aware folding in `search/fuzzy.rs` name matching. Covered by unit tests with Arabic fixtures |
+| 101b | **Arabic meaning search** (semantic) | 🔧 Adapt | **Finding:** the default model `minishlab/potion-base-8M` is distilled from `bge-base-en-v1.5` and trained on English only — Arabic (and all non-English) gets weak semantic signal today, on desktop too. **Proposal:** add `minishlab/potion-multilingual-128M` (MIT, released 2025-05) as an opt-in downloadable model: distilled from `BAAI/bge-m3` with TokenLearn on C4, **101 languages including Arabic**, **256-dim** output (same rank as the 256-dim base table's shape family), ~90.9% of LaBSE on mteb mean. **Sizes:** 128M params → f32 ≈ 512 MB, f16 ≈ 256 MB, **i8 ≈ 128 MB** — the existing i8-with-per-row-scales table format (`embed/table.rs`) loads it unchanged; same static recipe (tokenize → table lookup → mean → normalize), so **no ONNX runtime needed at query time**. It is fetched on demand (never in the default payload), behind the existing `model_id` separation so vector spaces never mix; f16 variant (256 MB) is the alternative if recall holds. Rejected alternatives: `intfloat/multilingual-e5-small` (118M-param transformer → needs the ONNX smart path, slower on phones, ~120 MB int8), `M2V_multilingual_output` (471M → far too big). The Phase 8 work wires the model into the pack system + a semantic-jump test in Arabic (e.g. سيارة ~ مركبة) |
+| 102 | Arabic OCR | 🔧 Adapt | #39: downloadable on-device Arabic recognition pack (PP-OCR Arabic rec model + dict), selectable in Settings → Search → OCR language |
+| 103 | Arabic natural-language dates/filters | 🔧 Adapt | #13/#14: Arabic keyword tables in `query/intent.rs` |
+| 104 | Arabic month/weekday names in date chips display | 🔧 Adapt | Locale-formatted via i18next |
+
+## 3. Android-only additions (detail)
+
+1. **Storage permission flow** (setup step + settings status):
+   - Primary: `MANAGE_EXTERNAL_STORAGE` — an intent to the system "All files
+     access" screen, then verify with `Environment.isExternalStorageManager()`.
+     Chosen because this APK is for **sideloading** (not Play), and desktop-parity
+     indexing of shared storage needs it. The setup copy explains what is
+     indexed and that nothing leaves the device.
+   - Fallback: SAF tree picker (`tauri-plugin-dialog`) granting one or more
+     trees; indexed roots are persisted as URI grants; degrade gracefully (a
+     scoped setup indexes only granted trees and says so).
+   - Media-only shortcut: `READ_MEDIA_IMAGES/AUDIO/VIDEO` path for users who
+     want a lighter scope.
+   - Re-check on resume; Doctor reports the effective scope.
+2. **Quick Settings tiles** (two, no secondary actions): *Open Kensaku* and
+   *Pause/Resume indexing*.
+3. **Home-screen widget** — a search-bar-shaped **button** (Android widgets
+   cannot accept typed text); tapping it opens the app with the search field
+   focused and the keyboard raised.
+4. **App shortcuts** — Search, Re-index, Duplicates, Settings.
+5. **Foreground indexing service + WorkManager** — the battery-respecting
+   background indexing story (§2.5).
+6. **Battery API bridge** — Kotlin exposes charging state to `util/power.rs`.
+7. **Local HTTP MCP** — §2.8, off by default.
+
+## 4. Build and CI (a phase is done only when this passes)
+
+New workflow `.github/workflows/android.yml`:
+
+- Trigger: PRs **and pushes to the session branch `arena/**`** (so it runs on
+  `arena/bc53db66-kensaku` exactly). The existing `ci.yml` gets the same
+  `arena/**` push branch added so the desktop jobs (web/rust/cli/windows) also
+  run on this session branch — both workflow runs must be visible on the branch
+  after every push, and green before a phase is done.
+- `ubuntu-24.04`, JDK 17 (Temurin), Android SDK + NDK + CMake (cmdline tools),
+  Rust stable + `aarch64-linux-android` target, Tauri's own Gradle-driven
+  build (`bun run tauri android build --debug --target aarch64`).
+- Frontend: `bun install --frozen-lockfile && bun run build`.
+- Gradle builds **debug APK (arm64-v8a)**; the workflow uploads
+  `app-debug.apk` (or `*-universal-debug.apk`) as an Actions artifact
+  (`android-apk-debug-arm64`).
+- Existing `ci.yml` (web + rust + cli + windows jobs) remains required for the
+  desktop build — **desktop must stay green**.
+
+### Fixed debug keystore (install-over without losing the index)
+
+All CI APKs are signed with **one fixed debug keystore** committed to the
+repository (`ci/android/debug.keystore`, PKCS12, alias `androiddebugkey`,
+password `android` — debug-grade: its purpose is signing *continuity*, not
+secrecy). `tools/android-prepare.mjs` installs it into the generated project
+and the `ci/android/overlay/app/build.gradle.kts` Gradle `debug` signing
+config points at it instead of the per-machine `~/.android/debug.keystore`
+that CI would otherwise regenerate on every run. Same `applicationId` + same
+signature ⇒ every new APK **installs over the old one and the app data (the
+index, settings, packs) survives**; only an uninstall wipes it. This is
+documented in the phase reports' phone-test steps ("ثبّت فوق النسخة السابقة —
+لا تُحذف").
+
+`src-tauri/gen/android/` itself stays out of Git (the repository's `.gitignore`
+excludes it): each build regenerates it from the CLI template pinned in
+`bun.lock` and applies the committed `ci/android/overlay/` on top — the fixed
+signing config today, the tile/widget Kotlin and manifest entries in Phase 6.
+
+Release signing is out of scope (debug APK artifact only, as requested).
+
+## 5. Phases (small, each ends green + commit + Arabic report)
+
+| Phase | Content | Done criteria |
+|---|---|---|
+| **1. Scaffold** | `tauri android init` template + committed `ci/android` overlay (fixed debug keystore + Gradle signing config), feature gates so the mobile target compiles an empty shell, `android.yml` (prepare → fixed-keystore debug APK arm64 build & upload) **and** `ci.yml` running on the session branch | Both workflow runs green on the branch; commit + Arabic report **ending with the phone-test checklist** |
+| **1b. Arabic OCR spike (early — per approval #6)** | CI job: download `arabic_PP-OCRv5_mobile_rec` (+v3) ONNX and run them on rendered Arabic sample images with known ground truth — clean renders and degraded scans; measure CER **and** right-to-left correctness (character logical order after the Paddle arabic-dict reversal, line visual→logical bidi order, Arabic-Indic digits ٠–٩, Latin embedded in Arabic lines) | Spike job green with a recorded verdict table in this doc: PP-OCR quality OK → keep as the Arabic engine; quality poor → **Tesseract4Android** becomes the planned Arabic engine (#36) and Phase 4 grows the embedded-Tesseract integration |
+| **2. Core on mobile** | Data dir via app paths, config, single-Activity window, storage permission flow in setup, desktop-only crates gated (`tray-icon`, `global-shortcut`, `auto-launch`, `interprocess`, `open`, updater) | App launches on emulator; setup flow reachable; workflows green; desktop green |
+| **3. Indexing + extraction** | Walker/arena/SQLite/Tantivy up on Android; all pure-Rust extractors (PDF, Office, EPUB/ODT/ODF, RTF, email, parquet, delimited, markdown, text/code); incremental + watcher + WorkManager/foreground service; battery pacing via BatteryManager; crawl modes | Workflows green; **tests** (Rust unit + fixture extraction on host) pass; on-device indexing *documented as untested* unless a device run happens |
+| **4. OCR on-device** | `libonnxruntime.so` arm64 in `jniLibs`, `ort` load path, PP-OCRv6 packs, Indra pack, scanned-PDF OCR, thumbnails; Arabic rec pack per the 1b verdict (or Tesseract4Android contingency); graceful degradation when runtime missing | Workflows green (APK contains the .so); OCR engine self-checks in `Doctor`; device behavior listed as untested pending hardware |
+| **5. Touch-first UI** | Phone layouts, bottom sheets, touch targets, list/grid, previews, details, home, chips/facets with touch include/exclude, themes, safe areas, back gestures, keyboard parity | `bun run test` (vitest) green incl. new RTL-safe component tests; workflows green |
+| **6. Tile + widget + shortcuts** | Kotlin: two TileServices (Open Kensaku / Pause-Resume indexing), search-bar-shaped button widget (opens app keyboard-focused), static/dynamic shortcuts; replaces tray/hotkey in the settings UI | Workflows green (manifest merges); components smoke-tested via Android lint/unit where possible |
+| **7. Agents** | Local HTTP/MCP server toggle (127.0.0.1, token, off by default), settings panel; CLI/stdio sections hidden on Android | Workflows green; HTTP surface covered by Rust tests (existing `agent` tests run on host) |
+| **8. Arabic** | `ar` locale (10 namespaces), RTL audit, Arabic normalization in tokenizer/folding/fuzzy, Arabic intent keywords, Arabic OCR pack wiring (per 1b verdict), Arabic meaning model wiring (potion-multilingual-128M, item 101b) with an Arabic semantic-jump test, Arabic fixtures | vitest + Rust tests with Arabic fixtures green; workflows green |
+| **9. Polish + docs** | Doctor/Stats adapted, update-check flow, ANDROID_PLAN.md updated to as-built, untested list finalized, README Android section, license header check | `android.yml` + `ci.yml` green; final Arabic report listing everything tested vs untested |
+
+**Every phase report ends with a «ما يجب تجربته على هاتفك» checklist** — exact,
+numbered steps (install-over, what to open, what to observe).
+
+## 6. Testing policy (no feature is claimed without evidence)
+
+- **Tested (automated, every phase):** Rust unit/integration tests (host),
+  vitest frontend tests, TypeScript type-check, Android debug APK build.
+- **Tested (hardware, when an emulator run is possible in CI):** app launch,
+  permission flow, widget/tile manifest correctness.
+- **User device testing (every phase):** each phase report ends with a precise
+  «ما يجب تجربته على هاتفك» checklist; findings from that checklist feed the
+  next phase.
+- **Untested until a real device is available** (will be re-listed in every
+  report): real OCR quality on-device, ONNX runtime load on real SoCs, battery
+  pacing behavior, inotify longevity under Doze, widget/tile interaction,
+  Arabic RTL rendering on real screens, APK install-update flow, performance
+  on phone-class I/O. Nothing in these categories will be claimed as "works".
+
+## 7. Out of scope
+
+- Google Play distribution, Play policy compliance (this build targets
+  sideloading), release signing, Play billing/updates.
+- iOS.
+- Rewriting the core in Kotlin/Java (forbidden by the goal).
+- External extractor executables, Tesseract, MCP stdio, CLI binaries on-device.

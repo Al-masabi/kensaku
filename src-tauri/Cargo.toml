@@ -18,10 +18,9 @@ tauri-build = { version = "2", features = [] }
 embed-resource = "3"
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2" }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
-tauri-plugin-global-shortcut = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
@@ -33,10 +32,8 @@ notify = "9"
 fs4 = "1.1"
 dirs = "7"
 log = "0.4"
-auto-launch = "0.6"
 parking_lot = "0.13"
 libc = "0.2"
-open = "5"
 rusqlite = { version = "0.44", features = ["bundled"] }
 regex = "1"
 sha2 = "0.11"
@@ -78,6 +75,17 @@ flate2 = "1"
 # Builds minimal Outlook .msg (OLE compound) files for the email extractor
 # tests. Already in the tree via infer; no new download.
 cfb = "0.16"
+
+# Desktop shell integration only: system tray, the global summon shortcut,
+# start-at-sign-in, and the xdg-open/ShellExecute launcher. None of these have
+# Android equivalents — see ANDROID_PLAN.md §2.9 (Quick Settings tiles, the
+# widget and app shortcuts replace the first two). Keeping them off the mobile
+# target also keeps `tray-icon` (a desktop-only Tauri feature) out of it.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+auto-launch = "0.6"
+open = "5"
 
 [target.'cfg(windows)'.dependencies]
 # Direct process enumeration for the webview cleanup: taskkill rejects a
