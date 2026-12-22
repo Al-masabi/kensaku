@@ -1,5 +1,7 @@
 {
   "copyPath": "Couldn't copy the path",
   "saveSettings": "Failed to save settings: {{error}}",
-  "unknown": "unknown error"
+  "unknown": "unknown error",
+  "openNoApp": "No app on this device can open this file",
+  "openMissing": "The file no longer exists"
 }

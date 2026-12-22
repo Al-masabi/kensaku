@@ -33,6 +33,7 @@ import { useTheme } from "../hooks/useTheme";
 import { useLanguage } from "../hooks/useLanguage";
 import type { SupportedLanguage } from "../i18n";
 import { useStats } from "../hooks/useStats";
+import { isAndroid } from "../lib/platform";
 import { Card, Field, Switch, Stepper, SectionHeader, reasonFrom } from "./settings/kit";
 import { WindowModePicker } from "./WindowModePicker";
 import { StorageScope } from "./StorageScope";
@@ -171,10 +172,16 @@ export function Settings({ onClose, initialSection, onConfigSaved }: SettingsPro
   };
 
   return (
-    <div className="fade-in absolute inset-0 z-40 flex bg-bg">
-      <nav data-tauri-drag-region className="relative z-10 flex w-[200px] shrink-0 flex-col overflow-y-auto px-3 pb-3 pt-5">
-        <p data-tauri-drag-region className="t-title px-3 pb-4 text-fg">{t("title")}</p>
-        <div className="flex flex-col gap-0.5">
+    <div
+      className="fade-in absolute inset-0 z-40 flex flex-col bg-bg md:flex-row"
+      style={{ paddingTop: "var(--safe-top)", paddingBottom: "var(--safe-bottom)" }}
+    >
+      <nav
+        data-tauri-drag-region
+        className="relative z-10 flex w-full shrink-0 flex-col overflow-hidden px-3 pb-2 pt-3 md:w-[200px] md:pb-3 md:pt-5"
+      >
+        <p data-tauri-drag-region className="t-title px-3 pb-3 text-fg md:pb-4">{t("title")}</p>
+        <div className="flex gap-0.5 overflow-x-auto pb-1 md:flex-col md:overflow-x-visible md:pb-0">
           {SECTIONS.map((s) => {
             const active = section === s.id;
             const Icon = s.icon;
@@ -184,7 +191,7 @@ export function Settings({ onClose, initialSection, onConfigSaved }: SettingsPro
                 type="button"
                 onClick={() => setSection(s.id)}
                 aria-current={active ? "page" : undefined}
-                className={`relative flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-[13px] transition-colors duration-150 ${
+                className={`relative flex h-8 w-auto shrink-0 items-center gap-2.5 whitespace-nowrap rounded-control px-2.5 text-[13px] transition-colors duration-150 md:w-full ${
                   active ? "control font-medium text-fg" : "text-muted hover:text-fg"
                 }`}
               >
@@ -196,7 +203,7 @@ export function Settings({ onClose, initialSection, onConfigSaved }: SettingsPro
         </div>
       </nav>
 
-      <main className="surface relative z-10 m-2 ml-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-sheet">
+      <main className="surface relative z-10 m-2 mt-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-sheet md:ml-0">
         <button
           type="button"
           title={t("close")}
@@ -442,6 +449,9 @@ function GeneralSection({
         </div>
       </Card>
 
+      {/* Window behaviour and the summon shortcut are desktop-only: the
+          phone is always one normal window (phone-test bug 1/4). */}
+      {!isAndroid() && (
       <Card title={t("window.title")}>
         <div className="space-y-3 px-4 py-3.5">
           <div className="space-y-0.5">
@@ -478,7 +488,9 @@ function GeneralSection({
           />
         </Field>
       </Card>
+      )}
 
+      {!isAndroid() && (
       <Card title={t("invocation.title")}>
         <Field
           label={t("invocation.shortcut")}
@@ -531,6 +543,7 @@ function GeneralSection({
           </p>
         )}
       </Card>
+      )}
     </>
   );
 }
@@ -1001,7 +1014,7 @@ function SearchSection({
       </Card>
 
       <Card title={t("search.queryLanguage")}>
-        <div className="grid grid-cols-2 gap-x-8 px-4 py-2.5">
+        <div className="grid grid-cols-1 gap-x-8 px-4 py-2.5 md:grid-cols-2">
           {CHEATSHEET.map(([token, key], idx) => (
             <div
               key={token}
@@ -1714,7 +1727,7 @@ function AboutSection({
             </p>
             <p className="font-mono text-[11px] text-subtle">{version}</p>
             <p className="mt-1 text-[11px] text-subtle">
-              {t("about.autoUpdate")}
+              {!isAndroid() && t("about.autoUpdate")}
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -1729,6 +1742,10 @@ function AboutSection({
           </div>
         </div>
 
+        {/* Android never installs desktop releases (phone-test bug 4):
+            no auto-update toggles, no update check. */}
+        {!isAndroid() && (
+        <>
         <Field
           label={t("about.autoUpdateSetting")}
           description={t("about.autoUpdateSettingDesc")}
@@ -1753,9 +1770,12 @@ function AboutSection({
             }
           />
         </Field>
+        </>
+        )}
 
         <div className="flex items-center justify-between border-t border-line px-4 py-3">
           <div className="flex items-center gap-2">
+            {!isAndroid() && (
             <button
               type="button"
               onClick={checkUpdatesNow}
@@ -1767,6 +1787,7 @@ function AboutSection({
               />
               {checking ? t("about.checking") : t("about.checkUpdates")}
             </button>
+            )}
             <button
               type="button"
               onClick={() => openGitHubBugReport()}
@@ -1788,7 +1809,7 @@ function AboutSection({
       </Card>
 
       {/* Live In-App Update Card */}
-      {updaterError && (
+      {!isAndroid() && updaterError && (
         <div className="rounded-control border border-warning/40 bg-elevated p-4">
           <div className="flex items-start gap-2.5">
             <AlertCircle className="h-4 w-4 shrink-0 text-warning mt-0.5" />
@@ -1808,7 +1829,7 @@ function AboutSection({
         </div>
       )}
 
-      {updateInfo && !updaterError && (
+      {!isAndroid() && updateInfo && !updaterError && (
         <Card title={t("about.updateAvailable", { version: updateInfo.latest_version })}>
           <div className="p-4 space-y-3">
             {!updateInfo.has_update ? (

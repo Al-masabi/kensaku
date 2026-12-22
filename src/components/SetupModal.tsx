@@ -413,8 +413,10 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
         // Keep the backend's engine choice when the user did not touch the
         // radios (e.g. status never loaded) instead of resetting to a name.
         ocrEngine: selectedOcrEngine ?? chooseEngine(ocrStatus),
-        appMode,
-        autoInstallUpdates,
+        // Android is always one normal window and never self-updates
+        // desktop releases (phone-test bugs 1 and 4).
+        appMode: isAndroid() ? "app" : appMode,
+        autoInstallUpdates: isAndroid() ? false : autoInstallUpdates,
       });
       // The default text model downloads without asking. Failure is not fatal:
       // keyword search works without it, and Settings can retry.
@@ -422,8 +424,8 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
         console.warn("Model download did not start:", err);
         setModelError(String(err));
       });
-      // Start at sign-in is on by default (see `startAtLogin`).
-      if (startAtLogin) {
+      // Start at sign-in is on by default (see `startAtLogin`) — desktop only.
+      if (startAtLogin && !isAndroid()) {
         await invoke("set_autostart", { enabled: true }).catch((err) =>
           console.warn("Could not enable start at sign-in:", err),
         );
@@ -621,7 +623,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
 
   return (
     <Shell
-      mark={`0${step + 1} / 03`}
+      mark={`0${step + 1} / 0${isAndroid() ? 2 : 3}`}
       trailing={<>{themeButton}{minimizeButton}</>}
       brand={<BrandMoment word="検索" gloss={t("brand.search")} />}
     >
@@ -931,14 +933,21 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
           {step === 1 && (
             <button
               type="button"
-              onClick={() => setStep(2)}
-              disabled={selectedDirs.length === 0}
+              // On Android there is no step 3 (window mode / shortcut /
+              // start-at-login are desktop-only) — indexing starts here.
+              onClick={() => (isAndroid() ? void handleFinish() : setStep(2))}
+              disabled={selectedDirs.length === 0 || isSubmitting}
               className="btn btn-primary h-10 px-5"
             >
               {/* A failed download must never block setup: without a ready
                   engine the button becomes an explicit "skip OCR". */}
-              {ocrReady ? t("footer.continue") : t("footer.skipOcr")}{" "}
-              <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
+              {isSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+              {isAndroid()
+                ? t("footer.startIndexing")
+                : ocrReady
+                  ? t("footer.continue")
+                  : t("footer.skipOcr")}{" "}
+              {!isSubmitting && <ArrowRight className="h-4 w-4" strokeWidth={1.75} />}
             </button>
           )}
           {step === 2 && (

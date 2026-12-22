@@ -39,6 +39,7 @@ import { interpretationLabel } from "./lib/interpretation";
 import { inFilter } from "./lib/query";
 import { isNewerVersion } from "./lib/version";
 import { checkForUpdates, autoInstallUpdate, installReadyUpdate, setPresenceProvider, subscribeUpdateActivity, type UpdateActivity } from "./lib/updater";
+import { isAndroid } from "./lib/platform";
 import { classifyBoot, clearAttempt, readAttempt } from "./lib/updateGuard";
 import { getVersion } from "@tauri-apps/api/app";
 import {
@@ -149,6 +150,14 @@ function App() {
     // stale launcher-mode snapshot would make app mode hide on the first open
     // or Escape press.
   }, [showSettings, isSetupComplete]);
+
+  /* Remove the inline loading screen once React has painted, and log how
+     long boot took so a slow startup is measurable from the phone's log. */
+  useEffect(() => {
+    document.getElementById("boot-splash")?.remove();
+    console.log(`[boot] React mounted at ${Math.round(performance.now())}ms`);
+    return () => document.getElementById("boot-splash")?.remove();
+  }, []);
   /* The backend config is the durable copy of the theme — localStorage does
      not survive the launcher destroying its webview on hide. Re-apply the
      persisted pick on every (re)mount so close/open keeps the chosen finish. */
@@ -164,13 +173,23 @@ function App() {
   }, [config?.theme]);
   useEffect(() => {
     if (isSetupComplete !== true) return;
-    invoke<DoctorReport>("run_doctor")
-      .then(setDoctorReport)
-      .catch(() => {});
+    // Defer the health report: it loads the semantic model and opens the
+    // databases, which competed with first paint on the phone (~5s white).
+    const timer = window.setTimeout(() => {
+      invoke<DoctorReport>("run_doctor")
+        .then(setDoctorReport)
+        .catch(() => {});
+    }, 2500);
+    return () => window.clearTimeout(timer);
   }, [isSetupComplete]);
 
   useEffect(() => {
-    if (config && config.auto_update === false) {
+    // Android never installs desktop releases; skip the network round-trip
+    // entirely (it stalled first paint on the phone). Desktop waits for the
+    // config so a disabled check never leaves the mount on a cold call.
+    if (isAndroid()) return;
+    if (!config) return;
+    if (config.auto_update === false) {
       setUpdateAvailable(null);
       return;
     }
@@ -627,8 +646,10 @@ function App() {
       if (hideAfterOpen) await invoke("hide_window");
     } catch (err) {
       console.error("Open file error:", err);
+      const code = String(err);
+      setCommandOutput(code === "no-app" ? te("openNoApp") : code === "missing" ? te("openMissing") : code);
     }
-  }, [hideAfterOpen, query, recordQuery]);
+  }, [hideAfterOpen, query, recordQuery, te]);
 
   const handleOpenFolder = useCallback(async (path: string) => {
     if (query.trim()) recordQuery(query);
@@ -637,8 +658,10 @@ function App() {
       if (hideAfterOpen) await invoke("hide_window");
     } catch (err) {
       console.error("Open folder error:", err);
+      const code = String(err);
+      setCommandOutput(code === "no-app" ? te("openNoApp") : code === "missing" ? te("openMissing") : code);
     }
-  }, [hideAfterOpen, query, recordQuery]);
+  }, [hideAfterOpen, query, recordQuery, te]);
 
   const handleRunCommand = useCallback(async (cmdStr: string) => {
     try {

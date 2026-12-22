@@ -4,11 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Kensaku</title>
+    <style>
+      /* First-paint loading screen. On a phone the webview stays white for
+         seconds while the bundle boots; this renders instantly instead and
+         App.tsx removes it once React has mounted. */
+      html, body { margin: 0; height: 100%; background: #0e0e11; }
+      #boot-splash {
+        position: fixed; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 14px;
+        background: #0e0e11; color: #e8e8ec;
+        font: 500 13px/1.4 system-ui, sans-serif; letter-spacing: 0.12em;
+        padding-top: env(safe-area-inset-top);
+      }
+      #boot-splash .ring {
+        width: 26px; height: 26px; border-radius: 50%;
+        border: 2px solid rgba(232, 232, 236, 0.25); border-top-color: #e8e8ec;
+        animation: boot-spin 0.9s linear infinite;
+      }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+    </style>
 <script src="/theme-boot.js"></script>
   </head>
 
   <body>
     <div id="root"></div>
+    <div id="boot-splash" aria-live="polite"><div class="ring"></div><span>KENSAKU</span></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
