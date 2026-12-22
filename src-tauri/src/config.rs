@@ -877,10 +877,12 @@ mod tests {
 
     #[test]
     fn lock_probe_reports_support_and_cleans_up() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(supports_file_locks(dir.path()));
-        assert!(!dir.path().join(".lock-probe").exists());
-        assert!(!supports_file_locks(&dir.path().join("missing")));
+        let dir = std::env::temp_dir().join(format!("kensaku-lock-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(supports_file_locks(&dir));
+        assert!(!dir.join(".lock-probe").exists());
+        assert!(!supports_file_locks(&dir.join("missing")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
