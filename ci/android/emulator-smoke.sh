@@ -43,6 +43,14 @@ $(adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp')
 $(nodes | grep -vE '^(View|FrameLayout|LinearLayout) [^ ]+ $' | head -c 2500)
 --- logcat
 $log"
+  report error "Why the process ended" "$(adb shell dumpsys activity exit-info $PKG |
+    grep -E 'timestamp=|reason=|description=' | head -n 12)
+--- events
+$(adb logcat -d -b events | grep -E 'am_(crash|kill|proc_died|proc_start|anr)|wm_(destroy|finish)' | grep $PKG | tail -n 12 | cut -c1-220)
+--- crash buffer
+$(adb logcat -d -b crash | tail -n 45 | cut -c1-180)
+--- crash.log
+$(adb shell "tail -n 15 $CFGDIR/crash.log; tail -n 6 $CFGDIR/kensaku.log" 2>&1)"
   screenshot
   exit 1
 }
