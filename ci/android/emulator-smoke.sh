@@ -3,12 +3,14 @@
 #
 # Against a real booted emulator it checks:
 #   1. first launch on a fresh install shows the setup screen,
-#   2. relaunch with a saved "launcher" config shows the home screen and the
+#   2. updating from a build that kept its data on shared storage keeps the
+#      settings and indexes the same folders,
+#   3. relaunch with a saved "launcher" config shows the home screen and the
 #      config is rewritten to "app" (the 2026-12 white-screen freeze),
-#   3. Back, then launching again into the still-running process, shows the UI,
-#   4. searching and tapping a PDF with an Arabic name and spaces hands it to
+#   4. Back, then launching again into the still-running process, shows the UI,
+#   5. searching and tapping a PDF with an Arabic name and spaces hands it to
 #      another app that can read it; without a viewer the app says so,
-#   5. "show in folder" opens the system Files app.
+#   6. "show in folder" opens the system Files app.
 #
 # "The process is alive" is not proof: the freeze kept a live process with an
 # empty window. Every launch check therefore reads text out of the web page.
@@ -101,6 +103,31 @@ put_data() {
     adb shell "cat /data/local/tmp/put | run-as $PKG sh -c 'mkdir -p files/kensaku/models && cat > files/kensaku/$2'"
 }
 
+# The search field shares a row with the Settings button at its right end. Some
+# WebView versions leave the focused field out of the accessibility dump, so
+# fall back to tapping the row itself, as a finger would.
+tap_search_field() {
+  tap_text 'widget\.(EditText|AutoCompleteTextView)' && return 0
+  echo "::warning::search field not in the accessibility dump: $(nodes | tr '\n' ';' | head -c 1500)"
+  local xy
+  xy="$(nodes | sed -nE 's/^.*\[[0-9]+,([0-9]+)\]\[[0-9]+,([0-9]+)\] Settings$/\1 \2/p' | head -n 1)"
+  [ -n "$xy" ] || return 1
+  # shellcheck disable=SC2086
+  set -- $xy
+  adb shell input tap 120 $((($1 + $2) / 2))
+}
+
+# One line per node: short class, bounds, text or description.
+nodes() {
+  dump_ui | python3 -c '
+import sys
+import xml.etree.ElementTree as ET
+raw = sys.stdin.read()
+for n in ET.fromstring(raw[raw.index("<?xml"):]).iter("node"):
+    print(n.get("class", "").split(".")[-1], n.get("bounds"), n.get("text") or n.get("content-desc") or "")
+'
+}
+
 launch() {
   adb logcat -c
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $ACTIVITY
@@ -151,10 +178,8 @@ report notice "Boot: fresh install" "$FIRST"
 adb shell ls $CFGDIR/kensaku.log >/dev/null || fail "the app does not keep its data in $CFGDIR:
 $(adb shell "find /data/data/$PKG /data/media/0/Android/data -name kensaku.log 2>/dev/null")"
 
-# --- 2. relaunch with a saved launcher config ------------------------------
-STEP="relaunch with a launcher config"
-adb shell am force-stop $PKG
-sleep 1
+# --- 2. update from a build that kept its data on shared storage ------------
+STEP="update from an older build"
 # Every field without a serde default is required: a config that misses one
 # counts as corrupt and is replaced by defaults, which would pass this step
 # without testing anything. The watched folder is checked below to catch that.
@@ -164,6 +189,24 @@ cat > "$TMP/config.json" <<'JSON'
  "watched_dirs": ["/storage/emulated/0/Download"], "excluded_dirs": [".git"],
  "excluded_extensions": [], "shortcut": "Alt+Space", "max_results": 50}
 JSON
+adb shell am force-stop $PKG
+adb shell pm clear $PKG
+adb shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
+OLD=/data/media/0/Android/data/$PKG
+adb shell mkdir -p $OLD/files/kensaku
+adb push "$TMP/config.json" $OLD/files/kensaku/config.json || fail "cannot seed the old data"
+adb shell chown -R "$(adb shell stat -c %u /data/data/$PKG | tr -d '\r')" $OLD
+adb shell chmod -R a+rwX $OLD
+launch
+wait_log '\[boot\] UI ready' 60 || fail "blank screen after the update"
+wait_text '^[1-9][0-9]* files?$' 60 || fail "the old settings were lost or nothing was indexed:
+$(adb shell "ls -la $CFGDIR $OLD/files/kensaku")"
+report notice "Update" "$(adb shell "ls $CFGDIR $OLD/files/kensaku")"
+adb shell pm clear $PKG
+adb shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
+
+# --- 3. relaunch with a saved launcher config ------------------------------
+STEP="relaunch with a launcher config"
 put_data "$TMP/config.json" config.json || fail "cannot seed the config"
 # Part of a finished setup, and what a real launch has to load.
 for f in model.safetensors tokenizer.json config.json; do
@@ -191,7 +234,7 @@ launch
 wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
 report notice "Boot: cold relaunch (index + model)" "$(timings)"
 
-# --- 3. Back, then launch into the live process ----------------------------
+# --- 4. Back, then launch into the live process ----------------------------
 STEP="back then relaunch"
 PID="$(adb shell pidof $PKG)"
 # `finish` is what Back does before Android 12 and what the system does to a
@@ -203,13 +246,16 @@ wait_log '\[boot\] UI ready' 30 || fail "blank screen after relaunching into pid
 [ "$(adb shell pidof $PKG)" = "$PID" ] || fail "the process restarted, so the case was not exercised"
 report notice "Boot: relaunch into a live process" "$(timings)"
 
-# --- 4. search and tap the PDF ---------------------------------------------
+# --- 5. search and tap the PDF ---------------------------------------------
 STEP="search"
 sleep 3
-# A text field with suggestions is reported as AutoCompleteTextView.
-tap_text 'widget\.(EditText|AutoCompleteTextView)' || fail "no search field on screen"
+tap_search_field || fail "no search field on screen: $(nodes | head -c 3000)"
+sleep 1
 adb shell input text resume
-wait_text 'resume نسخة' 30 || fail "the Arabic file is not in the results"
+# The home screen lists the file under Recent, so its name alone proves nothing:
+# only a live search shows a result count.
+wait_text '^[1-9][0-9]* results?$' 30 || fail "typing did not search: $(nodes | head -c 3000)"
+wait_text 'resume نسخة' 10 || fail "the Arabic file is not in the results"
 
 STEP="tap without a viewer"
 for other in $(adb shell cmd package query-activities --brief -a android.intent.action.VIEW \
@@ -230,7 +276,7 @@ wait_log 'KensakuViewer.*read type=application/pdf head=%PDF-1.4 name=resume ن�
   fail "the viewer did not get the file: $(adb logcat -d -s KensakuViewer KensakuOpen | tail -n 4)"
 OPENED="$(adb logcat -d -s KensakuViewer | tail -n 1)"
 
-# --- 5. show in folder -----------------------------------------------------
+# --- 6. show in folder -----------------------------------------------------
 STEP="show in folder"
 adb shell "am start -n $PKG/.mob.OpenProbeActivity -e mode show -e path '/storage/emulated/0/Download/$FIXTURE'" >/dev/null
 FOCUS=""

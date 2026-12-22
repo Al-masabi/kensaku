@@ -34,6 +34,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          # Maven Central answers 429 when every run downloads the Gradle and
+          # Kotlin artifacts again (run #34).
+          cache: gradle
+          cache-dependency-path: |
+            ci/android/overlay/**/*.gradle.kts
+            bun.lock
 
       - name: Install Android SDK components
         run: |

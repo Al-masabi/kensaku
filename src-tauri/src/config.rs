@@ -306,38 +306,76 @@ fn platform_config_dir() -> Option<PathBuf> {
     }
 }
 
-/// The app's internal files directory, handed over by `MainActivity` before
-/// Rust starts.
-///
-/// Shared storage may be served by a FUSE daemon that does not implement
-/// `flock`. Tantivy cannot lock the index there, so nothing is ever indexed.
-/// Earlier builds stored their data on it anyway: that directory stays in use
-/// when it holds a config and its locks work, so an update keeps the index and
-/// settings of every install that worked.
+/// The base directory for Kensaku's data, chosen once per process. The
+/// candidates are handed over by `MainActivity` before Rust starts.
 #[cfg(target_os = "android")]
 fn android_files_dir() -> Option<PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        if let Some(external) = std::env::var_os("KENSAKU_ANDROID_EXTERNAL_DIR").map(PathBuf::from)
-        {
-            let data = external.join("kensaku");
-            if data.join("config.json").is_file() && supports_file_locks(&data) {
-                return Some(external);
-            }
-        }
-        std::env::var_os("KENSAKU_ANDROID_FILES_DIR").map(PathBuf::from)
+        let external = std::env::var_os("KENSAKU_ANDROID_EXTERNAL_DIR").map(PathBuf::from);
+        let internal = std::env::var_os("KENSAKU_ANDROID_FILES_DIR").map(PathBuf::from)?;
+        Some(choose_android_base(external, internal, file_locks_fail))
     })
     .clone()
 }
 
-/// Whether files in `dir` can be locked. A lock held by someone else counts.
+/// New installs use the app's internal directory. Shared storage may be served
+/// by a FUSE daemon that does not implement `flock`; Tantivy cannot lock the
+/// index there, so nothing is ever indexed.
+///
+/// Earlier builds kept their data on shared storage anyway:
+/// - where its locks work, it stays in use, so an update keeps settings, models
+///   and index in place;
+/// - where they do not, there is no usable index to keep, and the settings move
+///   to the internal directory. The old file is renamed so that a later reset
+///   cannot bring it back.
 #[cfg(any(target_os = "android", test))]
-fn supports_file_locks(dir: &std::path::Path) -> bool {
+fn choose_android_base(
+    external: Option<PathBuf>,
+    internal: PathBuf,
+    locks_fail: impl Fn(&std::path::Path) -> bool,
+) -> PathBuf {
+    let Some(external) = external else {
+        return internal;
+    };
+    let old_dir = external.join("kensaku");
+    let old_config = old_dir.join("config.json");
+    if !old_config.is_file() {
+        return internal;
+    }
+    if !locks_fail(&old_dir) {
+        return external;
+    }
+    let new_dir = internal.join("kensaku");
+    let new_config = new_dir.join("config.json");
+    if !new_config.exists() {
+        let copied = fs::create_dir_all(&new_dir).and_then(|()| fs::copy(&old_config, &new_config));
+        match copied {
+            Ok(_) => {
+                let _ = fs::rename(&old_config, old_dir.join("config.json.moved"));
+            }
+            Err(e) => {
+                // A partial copy would be read as a corrupt config.
+                let _ = fs::remove_file(&new_config);
+                crate::say_err!("[Kensaku] Failed to carry over the settings: {e}");
+            }
+        }
+    }
+    internal
+}
+
+/// Whether the filesystem of `dir` refuses file locks. Only an explicit refusal
+/// counts: when the probe cannot run (a full disk, say) the answer is no, so
+/// existing data is never abandoned over a passing problem.
+#[cfg(any(target_os = "android", test))]
+fn file_locks_fail(dir: &std::path::Path) -> bool {
     let path = dir.join(".lock-probe");
-    let supported = std::fs::File::create(&path)
-        .is_ok_and(|file| !matches!(file.try_lock(), Err(std::fs::TryLockError::Error(_))));
-    let _ = std::fs::remove_file(&path);
-    supported
+    let Ok(file) = fs::File::create(&path) else {
+        return false;
+    };
+    let refused = matches!(file.try_lock(), Err(fs::TryLockError::Error(_)));
+    let _ = fs::remove_file(&path);
+    refused
 }
 
 fn default_semantic_model() -> String {
@@ -876,13 +914,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lock_probe_reports_support_and_cleans_up() {
-        let dir = std::env::temp_dir().join(format!("kensaku-lock-probe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(supports_file_locks(&dir));
-        assert!(!dir.join(".lock-probe").exists());
-        assert!(!supports_file_locks(&dir.join("missing")));
-        std::fs::remove_dir_all(&dir).unwrap();
+    fn android_update_keeps_working_data_where_it_is() {
+        let root = temp_dir("android-base-keep");
+        let (external, internal) = (root.join("ext"), root.join("int"));
+        fs::create_dir_all(external.join("kensaku")).unwrap();
+        fs::write(external.join("kensaku/config.json"), "old").unwrap();
+
+        let base = choose_android_base(Some(external.clone()), internal.clone(), file_locks_fail);
+        assert_eq!(base, external);
+        assert!(external.join("kensaku/config.json").is_file());
+        assert!(!external.join("kensaku/.lock-probe").exists());
+        assert!(!internal.exists());
+        // A probe that cannot run is not a reason to abandon the data.
+        assert!(!file_locks_fail(&root.join("missing")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn android_update_carries_settings_off_storage_without_locks() {
+        let root = temp_dir("android-base-move");
+        let (external, internal) = (root.join("ext"), root.join("int"));
+        fs::create_dir_all(external.join("kensaku")).unwrap();
+        fs::write(external.join("kensaku/config.json"), "old").unwrap();
+
+        let choose = || choose_android_base(Some(external.clone()), internal.clone(), |_| true);
+        assert_eq!(choose(), internal);
+        let new_config = internal.join("kensaku/config.json");
+        assert_eq!(fs::read_to_string(&new_config).unwrap(), "old");
+        // After a reset the old settings must stay gone.
+        fs::remove_file(&new_config).unwrap();
+        assert_eq!(choose(), internal);
+        assert!(!new_config.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn android_fresh_install_uses_the_internal_dir() {
+        let root = temp_dir("android-base-fresh");
+        let internal = root.join("int");
+        let base = choose_android_base(Some(root.join("ext")), internal.clone(), |_| false);
+        assert_eq!(base, internal);
+        assert_eq!(
+            choose_android_base(None, internal.clone(), |_| false),
+            internal
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
