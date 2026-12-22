@@ -270,6 +270,29 @@ fn default_app_mode() -> String {
 /// - `exe_path`: `current_exe()` when resolvable, `None` otherwise.
 /// - `platform_default`: `dirs::config_dir()`, allowed to be `None` on
 ///   exotic platforms, in which case a relative fallback is used.
+fn resolve_config_dir(
+    env: Option<&std::ffi::OsStr>,
+    exe_path: Option<&std::path::Path>,
+    platform_default: Option<PathBuf>,
+) -> PathBuf {
+    if let Some(dir) = env
+        && !dir.is_empty()
+        && !dir.to_str().is_some_and(|text| text.trim().is_empty())
+    {
+        return PathBuf::from(dir);
+    }
+    if let Some(exe_dir) = exe_path.and_then(std::path::Path::parent)
+        && (exe_dir.join("portable").is_file() || exe_dir.join("kensaku.portable").is_file())
+    {
+        return exe_dir.join("data");
+    }
+    if let Some(config_dir) = platform_default {
+        config_dir.join("kensaku")
+    } else {
+        PathBuf::from(".kensaku")
+    }
+}
+
 /// The platform default base directory (`dirs::config_dir()`). On Android
 /// `dirs` has no writable location, so use the app-specific external dir —
 /// the path behind `getExternalFilesDir(null)` (ANDROID_PLAN.md §5 phase 2,
@@ -299,29 +322,6 @@ fn android_external_files_dir() -> Option<PathBuf> {
         Some(dir)
     } else {
         None
-    }
-}
-
-fn resolve_config_dir(
-    env: Option<&std::ffi::OsStr>,
-    exe_path: Option<&std::path::Path>,
-    platform_default: Option<PathBuf>,
-) -> PathBuf {
-    if let Some(dir) = env
-        && !dir.is_empty()
-        && !dir.to_str().is_some_and(|text| text.trim().is_empty())
-    {
-        return PathBuf::from(dir);
-    }
-    if let Some(exe_dir) = exe_path.and_then(std::path::Path::parent)
-        && (exe_dir.join("portable").is_file() || exe_dir.join("kensaku.portable").is_file())
-    {
-        return exe_dir.join("data");
-    }
-    if let Some(config_dir) = platform_default {
-        config_dir.join("kensaku")
-    } else {
-        PathBuf::from(".kensaku")
     }
 }
 
