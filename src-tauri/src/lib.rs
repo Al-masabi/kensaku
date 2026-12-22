@@ -9,6 +9,7 @@ pub mod embed;
 pub mod indexer;
 pub mod main_window;
 pub mod maintenance;
+pub mod mob;
 pub mod models;
 pub mod ocr;
 pub mod ocr_indra;
@@ -487,7 +488,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build());
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Android storage bridge (Kotlin StoragePlugin); no-op on desktop.
+        .plugin(crate::mob::init());
 
     // Desktop-only: the global summon shortcut has no Android equivalent —
     // the Quick Settings tile and the widget replace it (ANDROID_PLAN §2.9).
@@ -512,6 +515,9 @@ pub fn run() {
             commands::set_theme,
             commands::open_file,
             commands::open_folder,
+            commands::storage_status,
+            commands::request_storage,
+            commands::pick_folder_native,
             commands::copy_files,
             commands::move_files,
             commands::get_file_preview,

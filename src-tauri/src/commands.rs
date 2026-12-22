@@ -642,6 +642,55 @@ pub async fn open_folder(path: String, app: AppHandle) -> Result<(), String> {
     }
 }
 
+/// Storage-access status. On Android this reports the sideload storage scope
+/// (All Files Access on API 30+, legacy READ_EXTERNAL_STORAGE below) via the
+/// Kotlin storage plugin; desktop has direct filesystem access.
+#[tauri::command]
+pub fn storage_status(app: AppHandle) -> Result<crate::mob::StorageStatus, String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(crate::mob::StorageStatus::desktop())
+    }
+    #[cfg(target_os = "android")]
+    {
+        let value = crate::mob::check_storage(&app)?;
+        Ok(crate::mob::StorageStatus::from_plugin(&value))
+    }
+}
+
+/// Opens the system screen where the user grants storage access and resolves
+/// with the fresh status on return (no-op on desktop).
+#[tauri::command]
+pub fn request_storage(app: AppHandle) -> Result<crate::mob::StorageStatus, String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(crate::mob::StorageStatus::desktop())
+    }
+    #[cfg(target_os = "android")]
+    {
+        let value = crate::mob::request_storage(&app)?;
+        Ok(crate::mob::StorageStatus::from_plugin(&value))
+    }
+}
+
+/// Android-only real-path folder picker (tauri-plugin-dialog cannot pick
+/// folders on Android). Returns a filesystem path or an error — never a
+/// `content://` URI (see ANDROID_PLAN.md §3 "Phase 2 notes").
+#[tauri::command]
+pub fn pick_folder_native(app: AppHandle) -> Result<String, String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Err("pick_folder_native is Android-only; use the desktop folder picker".to_string())
+    }
+    #[cfg(target_os = "android")]
+    {
+        crate::mob::pick_folder(&app)
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct TransferReport {
     /// Source paths that were transferred, so the UI can drop them from its list.

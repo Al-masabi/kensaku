@@ -12,7 +12,15 @@
 // Idempotent: skips `tauri android init` when gen/android already exists.
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -56,6 +64,42 @@ if (!existsSync(join(genAndroid, "app"))) {
 
 console.log("[android-prepare] applying ci/android/overlay");
 copyTree(overlay, genAndroid);
+
+// Patch the generated manifest with the Kensaku storage scope
+// (ANDROID_PLAN.md §3 "Phase 2 notes"). Marker-based → idempotent.
+const manifestPath = join(genAndroid, "app", "src", "main", "AndroidManifest.xml");
+if (!existsSync(manifestPath)) {
+  console.error("[android-prepare] AndroidManifest.xml missing after init");
+  process.exit(1);
+}
+let manifest = readFileSync(manifestPath, "utf8");
+if (!manifest.includes("android.permission.MANAGE_EXTERNAL_STORAGE")) {
+  const perms = [
+    "    <!-- Kensaku storage scope (ANDROID_PLAN.md §3): primary = All Files Access (sideload APK) -->",
+    '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
+    '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+    '    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
+    '    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
+    '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
+    "",
+  ].join("\n");
+  const anchor = '    <uses-permission android:name="android.permission.INTERNET" />';
+  if (!manifest.includes(anchor)) {
+    console.error("[android-prepare] manifest anchor not found; cannot add permissions");
+    process.exit(1);
+  }
+  manifest = manifest.replace(anchor, `${anchor}\n${perms}`);
+  console.log("[android-prepare] added storage permissions to AndroidManifest.xml");
+}
+if (!manifest.includes("android:requestLegacyExternalStorage")) {
+  manifest = manifest.replace(
+    "<application",
+    '<application\n        android:requestLegacyExternalStorage="true"',
+    1,
+  );
+  console.log("[android-prepare] enabled requestLegacyExternalStorage (API 29)");
+}
+writeFileSync(manifestPath, manifest);
 
 mkdirSync(join(genAndroid, "keystore"), { recursive: true });
 cpSync(keystore, join(genAndroid, "keystore", "debug.keystore"));

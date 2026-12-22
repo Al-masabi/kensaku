@@ -1,0 +1,99 @@
+//! Android storage bridge (ANDROID_PLAN.md §3 "Phase 2 notes").
+//!
+//! Registers the app's Kotlin plugin `com.gochi.kensaku.mob.StoragePlugin`
+//! (shipped via `ci/android/overlay`) as a Tauri plugin and exposes blocking
+//! calls to it: storage-access status, the system grant screen, and a
+//! real-path folder picker. The picker maps SAF tree URIs through
+//! DocumentsContract to filesystem paths and rejects everything else — the
+//! Rust walker only ever sees real paths (never `content://`).
+//!
+//! On desktop this plugin is a no-op: the desktop build has direct
+//! filesystem access and uses the dialog plugin's folder picker.
+
+use tauri::{
+    plugin::{Builder, TauriPlugin},
+    Runtime,
+};
+
+/// Identifies the Kotlin plugin class (package + class name).
+#[cfg(target_os = "android")]
+const PLUGIN_IDENTIFIER: &str = "com.gochi.kensaku.mob";
+
+/// Result of the storage checks (`storage_status` / `request_storage`).
+#[derive(Debug, serde::Serialize)]
+pub struct StorageStatus {
+    /// "all-files" (API 30+), "legacy" (API 24–29), or "desktop".
+    pub mode: String,
+    pub granted: bool,
+}
+
+impl StorageStatus {
+    pub fn desktop() -> Self {
+        Self {
+            mode: "desktop".to_string(),
+            granted: true,
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn from_plugin(value: &serde_json::Value) -> Self {
+        Self {
+            mode: value
+                .get("mode")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .to_string(),
+            granted: value.get("granted").and_then(|v| v.as_bool()).unwrap_or(false),
+        }
+    }
+}
+
+/// Handle to the Kotlin `StoragePlugin` (Android only).
+#[cfg(target_os = "android")]
+pub struct Mob<R: Runtime>(tauri::plugin::PluginHandle<R>);
+
+#[cfg(target_os = "android")]
+impl<R: Runtime> Mob<R> {
+    fn call(&self, method: &str) -> Result<serde_json::Value, String> {
+        self.0
+            .run_mobile_plugin::<serde_json::Value>(method, ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn check_storage(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::Manager::state::<Mob<tauri::Wry>>(app).call("checkStorage")
+}
+
+#[cfg(target_os = "android")]
+pub fn request_storage(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::Manager::state::<Mob<tauri::Wry>>(app).call("requestStorage")
+}
+
+/// Opens the real-path folder picker and returns the picked path.
+#[cfg(target_os = "android")]
+pub fn pick_folder(app: &tauri::AppHandle) -> Result<String, String> {
+    let value = tauri::Manager::state::<Mob<tauri::Wry>>(app).call("pickFolder")?;
+    value
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| "folder picker returned no path".to_string())
+}
+
+/// Initializes the plugin. On Android this instantiates the Kotlin class;
+/// on desktop it registers nothing.
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    let builder = Builder::new("kensaku-mob");
+    #[cfg(target_os = "android")]
+    let builder = builder.setup(|app, api| {
+        use tauri::Manager;
+        let handle = api
+            .register_android_plugin(PLUGIN_IDENTIFIER, "StoragePlugin")
+            .map_err(|e| e.to_string())?;
+        app.manage(Mob(handle));
+        Ok(())
+    });
+    builder.build()
+}
