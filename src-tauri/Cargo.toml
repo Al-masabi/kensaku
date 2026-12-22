@@ -41,7 +41,7 @@ rayon = "1.10"
 lopdf = "0.48.0"
 quick-xml = "0.42.0"
 zip = "9.1.0"
-ureq = { version = "2", features = ["tls", "json", "native-certs"] }
+ureq = { version = "2", features = ["tls", "json"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
 paddleocr_rs_onnx = { version = "0.2.8", default-features = false, optional = true }
 # `load-dynamic`: the prebuilt static onnxruntime archive is compiled
@@ -81,11 +81,18 @@ cfb = "0.16"
 # Android equivalents — see ANDROID_PLAN.md §2.9 (Quick Settings tiles, the
 # widget and app shortcuts replace the first two). Keeping them off the mobile
 # target also keeps `tray-icon` (a desktop-only Tauri feature) out of it.
+#
+# `ureq` native-certs: desktop keeps the OS root store (corporate CAs). On
+# Android rustls-native-certs finds no OpenSSL-style CA directory and ureq
+# builds an EMPTY root store, so every download fails with "UnknownIssuer"
+# (2026-12 phone test). Without this feature ureq's `tls` alone verifies
+# against webpki-roots (the Mozilla store) on every platform.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 auto-launch = "0.6"
 open = "5"
+ureq = { version = "2", features = ["native-certs"] }
 
 [target.'cfg(windows)'.dependencies]
 # Direct process enumeration for the webview cleanup: taskkill rejects a
