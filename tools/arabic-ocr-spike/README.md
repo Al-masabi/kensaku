@@ -33,7 +33,7 @@ RapidOCR downloads (network required) `ch_PP-OCRv5_det_mobile.onnx` +
 ## Run locally
 
 ```sh
-python3 -m pip install rapidocr onnxruntime numpy
+python3 -m pip install "rapidocr[rtl]" onnxruntime numpy python-bidi
 python3 tools/arabic-ocr-spike/run_spike.py   # writes out/results.json
 ```
 

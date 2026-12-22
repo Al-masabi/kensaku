@@ -22,7 +22,9 @@ jobs:
           python-version: "3.11"
 
       - name: Install spike dependencies
-        run: python3 -m pip install --disable-pip-version-check rapidocr onnxruntime numpy
+        # rapidocr[rtl] pulls python-bidi — RapidOCR 3.10+ requires it for
+        # Arabic/RTL recognition (bidi reordering of rec output).
+        run: python3 -m pip install --disable-pip-version-check "rapidocr[rtl]" onnxruntime numpy python-bidi
 
       - name: Run Arabic OCR spike
         run: python3 tools/arabic-ocr-spike/run_spike.py

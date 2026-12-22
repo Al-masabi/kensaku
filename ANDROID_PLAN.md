@@ -375,6 +375,10 @@ are never committed — CI downloads them). CI job: `.github/workflows/arabic-oc
 - **Engine under test:** PP-OCRv5 mobile — `ch_PP-OCRv5_det_mobile` (det) +
   `arabic_PP-OCRv5_rec_mobile` (rec) via RapidOCR + onnxruntime, Arabic dict
   `ppocr/utils/dict/arabic_dict.txt` (405 B, committed). cls disabled.
+  **Early finding (run 50932407787):** RapidOCR 3.10+ has built-in RTL
+  handling — Arabic recognition requires the optional `rapidocr[rtl]` extra
+  (`python-bidi`) and the engine itself does bidi reordering of rec output;
+  the spike measures whether that output is actually logical order.
   SHA-256 of the ONNX files is printed per run and checked against the pinned
   mirror (alhusamia/nazra-models v1 = RapidOCR v3.10.0 copies): rec
   `c1192e63…44e9295`, det `4d97c44a…5c6ae78ae`.
