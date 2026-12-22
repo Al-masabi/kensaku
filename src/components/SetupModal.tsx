@@ -11,6 +11,7 @@ import { Switch } from "./settings/kit";
 import type { IndexingStatus, KensakuConfig, OcrEngine, OcrStatus, ModelsStatus } from "../types";
 import { appendUniqueDirectories, validateDirectories } from "../lib/setupDirectories";
 import { isAndroid } from "../lib/platform";
+import { StorageScope } from "./StorageScope";
 
 /* First run: three screens, one decision each.
    1 Welcome → 2 Pick folders → 3 Exclusions + start. */
@@ -309,20 +310,34 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
     );
 
   /* Native folder picker. The plugin module loads lazily so a plain-browser
-     dev preview (mockTauri) only pays for it when the picker is used. */
+     dev preview (mockTauri) only pays for it when the picker is used.
+     Android: tauri-plugin-dialog cannot pick folders there (Phase 2 notes) —
+     the app's Kotlin picker returns real filesystem paths. */
   const browseForFolder = async () => {
     setDirError(null);
     let picked: string | string[] | null;
-    try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      picked = await open({
-        directory: true,
-        multiple: true,
-        title: t("folders.browseTitle"),
-      });
-    } catch (err) {
-      setDirError(t("folders.pickerUnavailable", { error: String(err) }));
-      return;
+    if (isAndroid()) {
+      try {
+        picked = await invoke<string>("pick_folder_native");
+      } catch (err) {
+        const message = String(err);
+        if (!/cancelled/i.test(message)) {
+          setDirError(t("folders.pickerUnavailable", { error: message }));
+        }
+        return;
+      }
+    } else {
+      try {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        picked = await open({
+          directory: true,
+          multiple: true,
+          title: t("folders.browseTitle"),
+        });
+      } catch (err) {
+        setDirError(t("folders.pickerUnavailable", { error: String(err) }));
+        return;
+      }
     }
     if (!picked) return;
     try {
@@ -602,6 +617,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
             <h1 className="t-title text-fg">{t("folders.title")}</h1>
             <p className="t-lead text-muted">{t("folders.lead")}</p>
           </div>
+          <StorageScope />
           <div className="flex flex-col gap-2">
             {appendUniqueDirectories(suggestedDirs, selectedDirs).map((dir, i) => {
               const selected = selectedDirs.includes(dir);
@@ -661,7 +677,9 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
             >
               <FolderOpen className="h-4 w-4" strokeWidth={1.75} />
               {t("folders.browse")}
-              <span className="text-[11px] text-subtle">{t("folders.pickMany")}</span>
+              {!isAndroid() && (
+                <span className="text-[11px] text-subtle">{t("folders.pickMany")}</span>
+              )}
             </button>
             <div className="flex gap-2">
               <input

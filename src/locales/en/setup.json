@@ -7,6 +7,15 @@
     "found": "found it.",
     "search": "to search."
   },
+  "storage": {
+    "title": "Storage access",
+    "lead": "Kensaku indexes files on this device only — nothing leaves the phone. Grant All files access so the indexer can read your documents.",
+    "grant": "Grant access",
+    "grantedAllFiles": "All files access granted — the indexer can read shared storage.",
+    "grantedLegacy": "Storage permission granted — the indexer can read shared storage.",
+    "notGranted": "Not granted — indexing cannot read shared storage yet.",
+    "grantError": "Could not open the system screen: {{error}}"
+  },
   "done": {
     "title": "You're ready to search.",
     "pressShortcut": "Press <kbd>{{shortcut}}</kbd> anywhere to open Kensaku.",

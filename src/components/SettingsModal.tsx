@@ -35,6 +35,7 @@ import type { SupportedLanguage } from "../i18n";
 import { useStats } from "../hooks/useStats";
 import { Card, Field, Switch, Stepper, SectionHeader, reasonFrom } from "./settings/kit";
 import { WindowModePicker } from "./WindowModePicker";
+import { StorageScope } from "./StorageScope";
 import { OcrField } from "./settings/ocr";
 import { StatsForNerds } from "./settings/stats";
 import { DoctorSection } from "./settings/doctor";
@@ -259,7 +260,12 @@ function renderSection(
     case "general":
       return <GeneralSection config={config} setConfig={setConfig} />;
     case "folders":
-      return <FoldersSection config={config} setConfig={setConfig} />;
+      return (
+        <>
+          <StorageScope compact />
+          <FoldersSection config={config} setConfig={setConfig} />
+        </>
+      );
     case "exclusions":
       return <ExclusionsSection config={config} setConfig={setConfig} />;
     case "search":

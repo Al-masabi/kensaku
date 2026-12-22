@@ -7,6 +7,15 @@
     "found": "找到了。",
     "search": "搜索。"
   },
+  "storage": {
+    "title": "存储访问权限",
+    "lead": "Kensaku 只索引本设备上的文件——数据不会离开手机。请授予“所有文件访问权限”，以便索引器读取您的文档。",
+    "grant": "授予权限",
+    "grantedAllFiles": "已授予所有文件访问权限——索引器可读取共享存储。",
+    "grantedLegacy": "已授予存储权限——索引器可读取共享存储。",
+    "notGranted": "尚未授权——索引器暂时无法读取共享存储。",
+    "grantError": "无法打开系统设置页面：{{error}}"
+  },
   "done": {
     "title": "已准备好搜索。",
     "pressShortcut": "在任意位置按下 <kbd>{{shortcut}}</kbd> 即可打开 Kensaku。",
