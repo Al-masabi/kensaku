@@ -10,7 +10,8 @@
 #   4. Back, then launching again into the still-running process, shows the UI,
 #   5. searching and tapping a PDF with an Arabic name and spaces hands it to
 #      another app that can read it; without a viewer the app says so,
-#   6. "show in folder" opens the system Files app.
+#   6. "show in folder" opens the system Files app,
+#   7. the app stays open when Google Play services restart.
 #
 # "The process is alive" is not proof: the freeze kept a live process with an
 # empty window. Every launch check therefore reads text out of the web page.
@@ -182,6 +183,7 @@ adb logcat -G 8M
 APK="$(find apk -name '*x86_64*.apk' | head -1)"
 APK="${APK:-$(find apk -name '*.apk' | head -1)}"
 adb install -r "$APK" || fail "the APK does not install"
+report notice "Device" "Android $(adb shell getprop ro.build.version.release), $(adb shell dumpsys webviewupdate | grep -m1 'Current WebView package')"
 
 printf '%%PDF-1.4 smoke fixture\n' > "$TMP/$FIXTURE"
 printf 'quarterly notes about invoices and travel\n' > "$TMP/notes.txt"
@@ -256,36 +258,6 @@ launch
 wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
 report notice "Boot: cold relaunch (index + model)" "$(timings)"
 
-STEP="Play services restart"
-# Android kills the clients of a dying content provider, so an app that uses one
-# from Play services disappears whenever those restart or update.
-PID="$(adb shell pidof $PKG)"
-sleep 3
-adb shell 'kill -9 $(pidof com.google.android.gms.persistent)' || echo "::warning::Play services is not running"
-sleep 3
-FAILED=""
-if [ "$(adb shell pidof $PKG)" != "$PID" ]; then
-  # Name the code that uses the provider, then go on: the run still fails, but
-  # the later steps get their turn.
-  FAILED="the app was killed together with Play services"
-  sleep 5
-  adb shell am force-stop $PKG
-  adb shell am trace-ipc start
-  launch >/dev/null
-  sleep 8
-  adb shell am trace-ipc stop --dump-file /data/local/tmp/ipc.txt >/dev/null
-  report error "$FAILED" "$(adb shell dumpsys activity exit-info $PKG | grep -E 'reason=12|DEPENDENCY' | head -n 2 | cut -c1-300)
---- who asked
-$(adb shell cat /data/local/tmp/ipc.txt | python3 -c '
-import re, sys
-for block in re.split(r"\n\s*\n|(?=Count: )", sys.stdin.read()):
-    if re.search(r"font|emoji", block, re.I):
-        print(block.strip()[:1600]); print("..")
-')
---- log
-$(adb logcat -d | grep -iE 'font|emoji' | grep -v s_gl | tail -n 12 | cut -c1-200)"
-fi
-
 # --- 4. Back, then launch into the live process ----------------------------
 STEP="back then relaunch"
 PID="$(adb shell pidof $PKG)"
@@ -309,7 +281,7 @@ adb shell input text resume
 # only a live search shows a result count.
 wait_text '^1 result$' 30 || fail "typing did not find exactly the one matching file"
 
-# The WebView of this system image does not expose the result cards to
+# Some WebViews (113 on the API 34 image) do not expose the result cards to
 # uiautomator, although they are on screen. Tap where the only card is, right
 # under the toolbar; which file it was is proven by the app that receives it.
 tap_result() {
@@ -350,7 +322,25 @@ done
 echo "$FOCUS" | grep -q documentsui || fail "the Files app did not open: $FOCUS"
 wait_text 'notes.txt|resume' 15 || fail "the Files app does not show the folder"
 
-[ -z "$FAILED" ] || { STEP="Play services restart"; fail "$FAILED"; }
+# --- 7. Play services restart ----------------------------------------------
+# Android kills the clients of a dying content provider, so an app that holds
+# one from Play services disappears whenever those restart or update. WebView
+# before 116 leaks such a hold in every app (chromium 498fed5c48), which is why
+# this runs on an image with a newer one. Last, as Play services take a while to
+# settle afterwards.
+STEP="Play services restart"
+adb shell am force-stop $PKG
+launch
+wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+sleep 5
+PID="$(adb shell pidof $PKG)"
+GMS="$(adb shell pidof com.google.android.gms.persistent)"
+[ -n "$PID" ] && [ -n "$GMS" ] || fail "not running: app '$PID', Play services '$GMS'"
+adb shell kill -9 "$GMS"
+sleep 5
+[ "$(adb shell pidof com.google.android.gms.persistent)" != "$GMS" ] || fail "Play services were not restarted"
+[ "$(adb shell pidof $PKG)" = "$PID" ] || fail "the app was killed together with Play services"
+
 report notice "Smoke passed" "$OPENED"
 
 # Informational: which health checks warn on a healthy install.
