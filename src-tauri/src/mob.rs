@@ -69,8 +69,7 @@ impl<R: Runtime> Mob<R> {
         payload: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let handle = &self.0;
-        let result = handle
-            .run_mobile_plugin::<serde_json::Value>(method, payload);
+        let result = handle.run_mobile_plugin::<serde_json::Value>(method, payload);
         result.map_err(|e| e.to_string())
     }
 }
