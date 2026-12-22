@@ -153,42 +153,6 @@ jobs:
           arch: x86_64
           emulator-options: -no-snapshot -no-window -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: |
-            set -eux
-            APK=$(find apk -name '*x86_64*.apk' | head -1)
-            APK=${APK:-$(find apk -name '*.apk' | head -1)}
-            adb install -r "$APK"
-
-            # An Arabic filename with spaces (round-3 requirement).
-            FIXTURE="resume نسخة نهائية 2026.pdf"
-            printf '%%PDF-1.4 smoke fixture\n' > "$RUNNER_TEMP/$FIXTURE"
-            adb shell mkdir -p /sdcard/Download
-            adb push "$RUNNER_TEMP/$FIXTURE" "/sdcard/Download/$FIXTURE"
-
-            # --- launch #1 (fresh install: setup screen) ---
-            adb shell monkey -p com.gochi.kensaku -c android.intent.category.LAUNCHER 1
-            sleep 25
-            adb shell pidof com.gochi.kensaku
-            adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | grep -q com.gochi.kensaku
-
-            # --- relaunch with a "launcher"-mode config: the white-screen
-            # freeze bug (window never shown on Android) must NOT return ---
-            adb shell am force-stop com.gochi.kensaku
-            sleep 3
-            adb shell run-as com.gochi.kensaku mkdir -p files/dev.kensaku
-            adb shell "run-as com.gochi.kensaku sh -c 'cat > files/dev.kensaku/config.json'" <<'EOF'
-            {"is_setup_complete": true, "app_mode": "launcher"}
-            EOF
-            adb shell monkey -p com.gochi.kensaku -c android.intent.category.LAUNCHER 1
-            sleep 25
-            adb shell pidof com.gochi.kensaku
-            adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | grep -q com.gochi.kensaku
-            # The seeded "launcher" mode must have been clamped to "app" and
-            # saved (config normalization on Android).
-            adb shell "run-as com.gochi.kensaku grep -r '\"app_mode\":\"app\"' files/ | head -1"
-
-            # --- open the Arabic filename through the real opener ---
-            adb shell am start -n com.gochi.kensaku/com.gochi.kensaku.mob.OpenProbeActivity -e path \"/storage/emulated/0/Download/$FIXTURE\"
-            sleep 6
-            adb logcat -d -s KensakuOpen | grep -q 'ok mode=view'
-            echo "Emulator smoke passed"
+          # One script file: the script input runs lines in separate shells,
+          # so the smoke test keeps its state in a single bash process.
+          script: bash ci/android/emulator-smoke.sh
