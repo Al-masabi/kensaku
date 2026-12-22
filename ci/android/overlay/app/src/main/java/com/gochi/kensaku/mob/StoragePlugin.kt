@@ -212,4 +212,40 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
     val target = if (relative.isEmpty()) base else File(base, relative)
     return if (target.isDirectory) target.absolutePath else null
   }
+
+  /**
+   * Opens a file in another app through FileShareProvider (`content://` +
+   * ACTION_VIEW + read grant). Rejects with a short code — "no-app" when no
+   * viewer is installed, "missing" when the path does not exist.
+   */
+  @Command
+  fun openFile(invoke: Invoke) {
+    try {
+      val path = invoke.getArgs().optString("path", "")
+      val err = FileOpener.open(activity, path)
+      if (err == null) {
+        invoke.resolve(JSObject())
+      } else {
+        invoke.reject(err)
+      }
+    } catch (ex: Exception) {
+      invoke.reject(ex.message ?: "openFile failed")
+    }
+  }
+
+  /** Reveals a path in the system file browser. Same error codes as openFile. */
+  @Command
+  fun showInFolder(invoke: Invoke) {
+    try {
+      val path = invoke.getArgs().optString("path", "")
+      val err = FileOpener.showInFolder(activity, path)
+      if (err == null) {
+        invoke.resolve(JSObject())
+      } else {
+        invoke.reject(err)
+      }
+    } catch (ex: Exception) {
+      invoke.reject(ex.message ?: "showInFolder failed")
+    }
+  }
 }

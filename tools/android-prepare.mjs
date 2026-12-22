@@ -109,6 +109,28 @@ if (!manifest.includes("com.gochi.kensaku.mob.FolderPickerActivity")) {
   manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${activity}`);
   console.log("[android-prepare] registered FolderPickerActivity");
 }
+// Read-only FileShareProvider: turns paths into content:// URIs so ACTION_VIEW
+// intents can hand files to other apps (phone-test bug 7 — raw file:// is
+// rejected and nothing opened). Serves only /storage and the app's own data.
+if (!manifest.includes("com.gochi.kensaku.mob.FileShareProvider")) {
+  const provider =
+    "    <provider\n" +
+    '        android:name="com.gochi.kensaku.mob.FileShareProvider"\n' +
+    '        android:authorities="com.gochi.kensaku.fileprovider"\n' +
+    '        android:exported="false"\n' +
+    '        android:grantUriPermissions="true" />';
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${provider}`);
+  console.log("[android-prepare] registered FileShareProvider");
+}
+// Debug-only open probe for the emulator smoke test (inert on release builds).
+if (!manifest.includes("com.gochi.kensaku.mob.OpenProbeActivity")) {
+  const probe =
+    '    <activity android:name="com.gochi.kensaku.mob.OpenProbeActivity"' +
+    ' android:exported="true"' +
+    ' android:theme="@android:style/Theme.NoDisplay" />';
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${probe}`);
+  console.log("[android-prepare] registered OpenProbeActivity");
+}
 writeFileSync(manifestPath, manifest);
 
 mkdirSync(join(genAndroid, "keystore"), { recursive: true });
