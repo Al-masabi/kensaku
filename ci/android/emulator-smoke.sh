@@ -33,7 +33,7 @@ fail() {
   local log
   log="$(adb logcat -d -v time 2>/dev/null |
     grep -E 'KensakuBoot|KensakuOpen|KensakuViewer|RustStdoutStderr|Tauri|AndroidRuntime|FATAL|chromium|ActivityTaskManager: (START|Displayed)' |
-    tail -n 45 | cut -c1-260)"
+    grep -v s_glBind | tail -n 40 | cut -c1-240)"
   report error "Smoke failed: $STEP" "$1
 --- focus
 $(adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp')
@@ -140,7 +140,9 @@ launch
 wait_log '\[boot\] UI ready' 60 || fail "the web UI never became ready"
 wait_text 'Kensaku|Continue|Next|Welcome' 20 || fail "no setup text on screen"
 FIRST="$(timings)"
-echo "$FIRST"
+report notice "Boot: fresh install" "$FIRST"
+adb shell ls $CFGDIR/kensaku.log >/dev/null || fail "the app does not keep its data in $CFGDIR:
+$(adb shell "find /data/data/$PKG /data/media/0/Android/data -name kensaku.log 2>/dev/null; ls -la /data/media/0/Android/data")"
 
 # --- 2. relaunch with a saved launcher config ------------------------------
 STEP="relaunch with a launcher config"
@@ -149,19 +151,15 @@ sleep 1
 # As root, then handed to the app's uid. The static embedding model is part of
 # a finished setup and is what a real launch has to load.
 adb shell mkdir -p $CFGDIR/models
-# Edit the config the first launch wrote. A hand-written one that misses a
-# required field counts as corrupt and is replaced by defaults, which would
-# pass this step without testing anything.
-adb pull $CFGDIR/config.json "$TMP/config.json" || fail "the first launch wrote no config"
-python3 - "$TMP/config.json" <<'PY'
-import json, sys
-path = sys.argv[1]
-config = json.load(open(path))
-config.update(is_setup_complete=True, first_scan_done=True, app_mode="launcher",
-              auto_update=True, auto_install_updates=True, ocr_enabled=False, theme="dark",
-              watched_dirs=["/storage/emulated/0/Download"])
-json.dump(config, open(path, "w"))
-PY
+# Every field without a serde default is required: a config that misses one
+# counts as corrupt and is replaced by defaults, which would pass this step
+# without testing anything. The watched folder is checked below to catch that.
+cat > "$TMP/config.json" <<'JSON'
+{"is_setup_complete": true, "first_scan_done": true, "app_mode": "launcher",
+ "auto_update": true, "auto_install_updates": true, "ocr_enabled": false, "theme": "dark",
+ "watched_dirs": ["/storage/emulated/0/Download"], "excluded_dirs": [".git"],
+ "excluded_extensions": [], "shortcut": "Alt+Space", "max_results": 50}
+JSON
 adb push "$TMP/config.json" $CFGDIR/config.json || fail "cannot seed the config"
 for f in model.safetensors tokenizer.json config.json; do
   curl -fsSL --retry 3 -o "$TMP/$f.model" "https://huggingface.co/minishlab/potion-base-8M/resolve/main/$f" &&
@@ -177,6 +175,9 @@ adb shell cat $CFGDIR/config.json | tr -d ' \r\n' | grep -q '"app_mode":"app"' |
   fail "launcher mode was not rewritten: $(adb shell cat $CFGDIR/config.json | head -c 600)"
 adb shell cat $CFGDIR/config.json | tr -d ' \r\n' | grep -q '"auto_update":false' ||
   fail "auto-update was not switched off"
+adb shell cat $CFGDIR/config.json | grep -q 'emulated/0/Download' ||
+  fail "the seeded config was discarded: $(adb shell cat $CFGDIR/config.json | head -c 600)"
+report notice "Boot: first scan" "$(timings)"
 # Let the first scan finish, so the next cold launch has an index to load.
 sleep 20
 
@@ -185,8 +186,7 @@ adb shell am force-stop $PKG
 sleep 2
 launch
 wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
-COLD="$(timings)"
-echo "$COLD"
+report notice "Boot: cold relaunch (index + model)" "$(timings)"
 
 # --- 3. Back, then launch into the live process ----------------------------
 STEP="back then relaunch"
@@ -198,7 +198,7 @@ sleep 3
 launch
 wait_log '\[boot\] UI ready' 30 || fail "blank screen after relaunching into pid $PID"
 [ "$(adb shell pidof $PKG)" = "$PID" ] || fail "the process restarted, so the case was not exercised"
-WARM="$(timings)"
+report notice "Boot: relaunch into a live process" "$(timings)"
 
 # --- 4. search and tap the PDF ---------------------------------------------
 STEP="search"
@@ -238,14 +238,5 @@ done
 echo "$FOCUS" | grep -q documentsui || fail "the Files app did not open: $FOCUS"
 wait_text 'notes.txt|resume' 15 || fail "the Files app does not show the folder"
 
-report notice "Smoke passed" "First launch (fresh install):
-$FIRST
-
-Cold relaunch (index + model):
-$COLD
-
-Relaunch into a live process:
-$WARM
-
-$OPENED"
+report notice "Smoke passed" "$OPENED"
 echo "Emulator smoke passed"
