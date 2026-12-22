@@ -29,10 +29,10 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     Log.i("KensakuBoot", "activity created")
     AppTheme.apply(this)
-    // Only the system can create Android/data/<package> on a fresh install, and
-    // this call makes it do so. Must precede super.onCreate, which starts Rust.
-    // Read by `platform_config_dir` in config.rs.
-    Os.setenv("KENSAKU_ANDROID_FILES_DIR", (getExternalFilesDir(null) ?: filesDir).path, true)
+    // Read by `android_files_dir` in config.rs, so these must be set before
+    // super.onCreate starts Rust.
+    Os.setenv("KENSAKU_ANDROID_FILES_DIR", filesDir.path, true)
+    getExternalFilesDir(null)?.let { Os.setenv("KENSAKU_ANDROID_EXTERNAL_DIR", it.path, true) }
     super.onCreate(savedInstanceState)
     setContentView(loadingView())
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->

@@ -20,7 +20,7 @@ set -uo pipefail
 
 PKG=com.gochi.kensaku
 ACTIVITY=$PKG/.MainActivity
-CFGDIR=/data/media/0/Android/data/$PKG/files/kensaku
+CFGDIR=/data/data/$PKG/files/kensaku
 FIXTURE="resume نسخة نهائية 2026.pdf"
 TMP="${RUNNER_TEMP:-/tmp}"
 STEP="setup"
@@ -94,6 +94,13 @@ for node in ET.fromstring(raw[raw.index("<?xml"):]).iter("node"):
   adb shell input tap $xy
 }
 
+# put_data <local file> <path under the data dir>: written as the app's own
+# user, so ownership and SELinux labels match what the app creates itself.
+put_data() {
+  adb push "$1" /data/local/tmp/put >/dev/null &&
+    adb shell "cat /data/local/tmp/put | run-as $PKG sh -c 'mkdir -p files/kensaku/models && cat > files/kensaku/$2'"
+}
+
 launch() {
   adb logcat -c
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $ACTIVITY
@@ -111,7 +118,7 @@ for line in sys.stdin:
     at = float(m.group(1))
     if start is None and "START u0" in line and "com.gochi.kensaku/" in line:
         start = at
-    hit = re.search(r"(KensakuBoot\s*: .*|boot: .*|\[boot\] .*|Displayed com\.gochi\.kensaku.*)", line)
+    hit = re.search(r"(KensakuBoot\s*: .*|\[Kensaku\] (?:boot|Failed).*|\[boot\] .*|Displayed com\.gochi\.kensaku.*)", line)
     if start is not None and hit:
         print(f"{(at - start) * 1000:7.0f} ms  {hit.group(1).strip()[:110]}")
 '
@@ -142,15 +149,12 @@ wait_text 'Kensaku|Continue|Next|Welcome' 20 || fail "no setup text on screen"
 FIRST="$(timings)"
 report notice "Boot: fresh install" "$FIRST"
 adb shell ls $CFGDIR/kensaku.log >/dev/null || fail "the app does not keep its data in $CFGDIR:
-$(adb shell "find /data/data/$PKG /data/media/0/Android/data -name kensaku.log 2>/dev/null; ls -la /data/media/0/Android/data")"
+$(adb shell "find /data/data/$PKG /data/media/0/Android/data -name kensaku.log 2>/dev/null")"
 
 # --- 2. relaunch with a saved launcher config ------------------------------
 STEP="relaunch with a launcher config"
 adb shell am force-stop $PKG
 sleep 1
-# As root, then handed to the app's uid. The static embedding model is part of
-# a finished setup and is what a real launch has to load.
-adb shell mkdir -p $CFGDIR/models
 # Every field without a serde default is required: a config that misses one
 # counts as corrupt and is replaced by defaults, which would pass this step
 # without testing anything. The watched folder is checked below to catch that.
@@ -160,15 +164,13 @@ cat > "$TMP/config.json" <<'JSON'
  "watched_dirs": ["/storage/emulated/0/Download"], "excluded_dirs": [".git"],
  "excluded_extensions": [], "shortcut": "Alt+Space", "max_results": 50}
 JSON
-adb push "$TMP/config.json" $CFGDIR/config.json || fail "cannot seed the config"
+put_data "$TMP/config.json" config.json || fail "cannot seed the config"
+# Part of a finished setup, and what a real launch has to load.
 for f in model.safetensors tokenizer.json config.json; do
   curl -fsSL --retry 3 -o "$TMP/$f.model" "https://huggingface.co/minishlab/potion-base-8M/resolve/main/$f" &&
-    adb push "$TMP/$f.model" "$CFGDIR/models/$f" >/dev/null ||
+    put_data "$TMP/$f.model" "models/$f" ||
     echo "::warning::model file $f not available; launch timing excludes the model"
 done
-OWNER="$(adb shell stat -c %u /data/data/$PKG | tr -d '\r')"
-adb shell chown -R "$OWNER" /data/media/0/Android/data/$PKG
-adb shell chmod -R a+rwX /data/media/0/Android/data/$PKG
 launch
 wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
 adb shell cat $CFGDIR/config.json | tr -d ' \r\n' | grep -q '"app_mode":"app"' ||
@@ -178,8 +180,9 @@ adb shell cat $CFGDIR/config.json | tr -d ' \r\n' | grep -q '"auto_update":false
 adb shell cat $CFGDIR/config.json | grep -q 'emulated/0/Download' ||
   fail "the seeded config was discarded: $(adb shell cat $CFGDIR/config.json | head -c 600)"
 report notice "Boot: first scan" "$(timings)"
-# Let the first scan finish, so the next cold launch has an index to load.
-sleep 20
+wait_text '^[1-9][0-9]* files?$' 60 || fail "nothing was indexed"
+# Let the scan commit and embed, so the next cold launch has an index to load.
+sleep 15
 
 STEP="cold relaunch with an index"
 adb shell am force-stop $PKG
@@ -203,7 +206,8 @@ report notice "Boot: relaunch into a live process" "$(timings)"
 # --- 4. search and tap the PDF ---------------------------------------------
 STEP="search"
 sleep 3
-tap_text 'android.widget.EditText' || fail "no search field on screen"
+# A text field with suggestions is reported as AutoCompleteTextView.
+tap_text 'widget\.(EditText|AutoCompleteTextView)' || fail "no search field on screen"
 adb shell input text resume
 wait_text 'resume نسخة' 30 || fail "the Arabic file is not in the results"
 
@@ -239,4 +243,15 @@ echo "$FOCUS" | grep -q documentsui || fail "the Files app did not open: $FOCUS"
 wait_text 'notes.txt|resume' 15 || fail "the Files app does not show the folder"
 
 report notice "Smoke passed" "$OPENED"
+
+# Informational: which health checks warn on a healthy install.
+adb shell am force-stop $PKG
+sleep 1
+launch >/dev/null
+wait_log '\[boot\] UI ready' 30
+sleep 3
+if tap_text '[0-9]+ (health )?issue'; then
+  sleep 5
+  report notice "Health page" "$(screen_text)"
+fi
 echo "Emulator smoke passed"

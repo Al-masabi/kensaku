@@ -461,26 +461,29 @@ impl IndexerManager {
         let semantic_enabled = config.semantic_enabled;
 
         // Discard semantic units produced by a different embedding model; the
-        // embedding worker re-queues every node once it starts.
+        // embedding worker re-queues every node once it starts. The table is
+        // only loaded when there are units to compare against it.
         if semantic_enabled && let Some(db) = metadata_store.read().db() {
-            let expected_model_id = ModelRegistry::global().model_id;
             match db.units_model_id() {
-                Ok(Some(existing_model_id)) if existing_model_id != expected_model_id => {
-                    match db.reset_semantic_index() {
-                        Ok(()) => {
-                            unit_store.write().clear();
-                            log::info!(
-                                "[Kensaku] Semantic model changed (units id {} -> {}); reset semantic index",
-                                existing_model_id,
-                                expected_model_id
-                            );
-                        }
-                        Err(e) => {
-                            crate::say_err!("[Kensaku] Failed to reset semantic index: {}", e);
+                Ok(Some(existing_model_id)) => {
+                    let expected_model_id = ModelRegistry::global().model_id;
+                    if existing_model_id != expected_model_id {
+                        match db.reset_semantic_index() {
+                            Ok(()) => {
+                                unit_store.write().clear();
+                                log::info!(
+                                    "[Kensaku] Semantic model changed (units id {} -> {}); reset semantic index",
+                                    existing_model_id,
+                                    expected_model_id
+                                );
+                            }
+                            Err(e) => {
+                                crate::say_err!("[Kensaku] Failed to reset semantic index: {}", e);
+                            }
                         }
                     }
                 }
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(e) => {
                     crate::say_err!("[Kensaku] Failed to read semantic model id: {}", e);
                 }

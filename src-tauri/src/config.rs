@@ -294,9 +294,7 @@ fn resolve_config_dir(
 }
 
 /// The platform default base directory (`dirs::config_dir()`). On Android
-/// `dirs` has no writable location, so use the app-specific external dir —
-/// the path behind `getExternalFilesDir(null)` (ANDROID_PLAN.md §5 phase 2,
-/// "data dir via app paths").
+/// `dirs` has no writable location, so the activity provides one.
 fn platform_config_dir() -> Option<PathBuf> {
     #[cfg(not(target_os = "android"))]
     {
@@ -304,16 +302,42 @@ fn platform_config_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "android")]
     {
-        android_external_files_dir().or_else(dirs::config_dir)
+        android_files_dir().or_else(dirs::config_dir)
     }
 }
 
-/// `getExternalFilesDir(null)`, handed over by `MainActivity` before Rust
-/// starts. The app cannot create this directory itself: on a fresh install
-/// `Android/data/<package>` does not exist and only the system may add it.
+/// The app's internal files directory, handed over by `MainActivity` before
+/// Rust starts.
+///
+/// Shared storage may be served by a FUSE daemon that does not implement
+/// `flock`. Tantivy cannot lock the index there, so nothing is ever indexed.
+/// Earlier builds stored their data on it anyway: that directory stays in use
+/// when it holds a config and its locks work, so an update keeps the index and
+/// settings of every install that worked.
 #[cfg(target_os = "android")]
-fn android_external_files_dir() -> Option<PathBuf> {
-    std::env::var_os("KENSAKU_ANDROID_FILES_DIR").map(PathBuf::from)
+fn android_files_dir() -> Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        if let Some(external) = std::env::var_os("KENSAKU_ANDROID_EXTERNAL_DIR").map(PathBuf::from)
+        {
+            let data = external.join("kensaku");
+            if data.join("config.json").is_file() && supports_file_locks(&data) {
+                return Some(external);
+            }
+        }
+        std::env::var_os("KENSAKU_ANDROID_FILES_DIR").map(PathBuf::from)
+    })
+    .clone()
+}
+
+/// Whether files in `dir` can be locked. A lock held by someone else counts.
+#[cfg(any(target_os = "android", test))]
+fn supports_file_locks(dir: &std::path::Path) -> bool {
+    let path = dir.join(".lock-probe");
+    let supported = std::fs::File::create(&path)
+        .is_ok_and(|file| !matches!(file.try_lock(), Err(std::fs::TryLockError::Error(_))));
+    let _ = std::fs::remove_file(&path);
+    supported
 }
 
 fn default_semantic_model() -> String {
@@ -850,6 +874,14 @@ impl KensakuConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lock_probe_reports_support_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(supports_file_locks(dir.path()));
+        assert!(!dir.path().join(".lock-probe").exists());
+        assert!(!supports_file_locks(&dir.path().join("missing")));
+    }
 
     #[test]
     fn mobile_clamp_resets_a_saved_launcher_config() {
