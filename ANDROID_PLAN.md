@@ -142,10 +142,10 @@ Legend: ✅ **Port as-is** · 🔧 **Adapt** (how) · ⛔ **Impossible on Androi
 |---|---|---|---|
 | 34 | PP-OCRv6 tiny (det+rec+dict) via vendored `paddleocr_rs_onnx` + `ort` | 🔧 Adapt | Ships inside the APK: `libonnxruntime.so` (arm64) in `jniLibs`, `ort` `load-dynamic` loads it; model packs (~15 MB) download once in setup, exactly like desktop. On-device, offline afterwards |
 | 35 | Indra engine (higher-quality pack, ~27 MB, `rec` + `rec_cjk`) | 🔧 Adapt | Same mechanism as #34; downloadable pack |
-| 36 | Tesseract fallback + `eng.traineddata` picker | 🔧 Adapt | The Tesseract **binary** is gone, but Tesseract-as-a-library is possible: **Tesseract4Android** (embedded AAR + `ara.traineddata`). **Contingency NOT activated** — the 2026-12-22 Phase 1b spike kept PP-OCRv5 as the Arabic engine (see §5 1b); keep Tesseract4Android documented as the fallback if real-device OCR proves worse than the spike. The desktop Tesseract option stays on desktop |
+| 36 | Tesseract fallback + `eng.traineddata` picker | 🔧 Adapt | The Tesseract **binary** is gone, but Tesseract-as-a-library is possible: **Tesseract4Android** (embedded AAR + `ara.traineddata`). **Engine decision UNDECIDED** (user rejected the 2026-12-22 spike verdict): before Phase 4 a bake-off compares PP-OCRv5 vs **Tesseract (ara+eng)** on the same fixtures + real-looking screenshots and picks **by the numbers** (see §5 1b). Tesseract4Android remains a live candidate, not just a contingency. The desktop Tesseract option stays on desktop |
 | 37 | OCR image preprocessing (deskew, order, imageops in `ocr_indra/`) | ✅ Port as-is | Pure Rust |
 | 38 | OCR for screenshots & images indexed into content (toggle + re-scan on change) | ✅ Port as-is | Pure Rust orchestration |
-| 39 | **Arabic OCR** (new) | 🔧 Adapt | Concrete models: `arabic_PP-OCRv5_mobile_rec` (**7.6 MB**, 81.27% avg accuracy — better than `arabic_PP-OCRv3_mobile_rec` at 17.3 MB / 73.55%) with the language-agnostic PP-OCR det model; ONNX conversions exist via RapidOCR. Known RTL pitfalls the **Phase 1b spike** must measure: Paddle's Arabic dict reverses output strings (post-process must restore logical order), line visual→logical bidi reordering, Arabic-Indic digits ٠–٩ (v4 dict lacks ٠; v5 is fine), Latin words embedded in Arabic lines. **Decision gate RESOLVED (2026-12-22, spike §5 1b): quality OK on clean text (CER 0.02, RTL order correct) → PP-OCRv5 mobile is the planned Arabic engine; Tesseract4Android contingency NOT activated.** Measured limits: inline Latin skipped by the Arabic rec model, Arabic-Indic digits partial, heavy-noise scans weak — mitigations 1–5 in §5 1b apply |
+| 39 | **Arabic OCR** (new) | 🔧 Adapt | Concrete models: `arabic_PP-OCRv5_mobile_rec` (**7.6 MB**, 81.27% avg accuracy — better than `arabic_PP-OCRv3_mobile_rec` at 17.3 MB / 73.55%) with the language-agnostic PP-OCR det model; ONNX conversions exist via RapidOCR. Known RTL pitfalls the **Phase 1b spike** must measure: Paddle's Arabic dict reverses output strings (post-process must restore logical order), line visual→logical bidi reordering, Arabic-Indic digits ٠–٩ (v4 dict lacks ٠; v5 is fine), Latin words embedded in Arabic lines. **Decision gate UNDECIDED (user decision 2026-12-22: the spike verdict was rejected — 4/5 samples had 40–75% CER including clean text).** Before Phase 4: (a) root-cause why clean lines get cut off / over-fragmented; (b) compare **PP-OCRv5 vs Tesseract (ara+eng)** on the same fixtures **plus real-looking screenshots**; (c) **choose the engine by the numbers** (CER table + RTL order + speed). Measured so far (data only, not a verdict): inline Latin skipped by the Arabic rec model, Arabic-Indic digits partial, heavy-noise scans weak — mitigations 1–5 in §5 1b may apply |
 | 40 | Screenshot-burst comparison using OCR line overlap | ✅ Port as-is | Pure Rust |
 
 ### 2.5 Indexing, scanning, background work (battery limits — required)
@@ -353,7 +353,7 @@ Release signing is out of scope (debug APK artifact only, as requested).
 | Phase | Content | Done criteria |
 |---|---|---|
 | **1. Scaffold** | `tauri android init` template + committed `ci/android` overlay (fixed debug keystore + Gradle signing config), feature gates so the mobile target compiles an empty shell, `android.yml` (prepare → fixed-keystore debug APK arm64 build & upload) **and** `ci.yml` running on the session branch | Both workflow runs green on the branch; commit + Arabic report **ending with the phone-test checklist** |
-| **1b. Arabic OCR spike (early — per approval #6)** | CI job: download `arabic_PP-OCRv5_mobile_rec` (+v3) ONNX and run them on rendered Arabic sample images with known ground truth — clean renders and degraded scans; measure CER **and** right-to-left correctness (character logical order after the Paddle arabic-dict reversal, line visual→logical bidi order, Arabic-Indic digits ٠–٩, Latin embedded in Arabic lines) | ✅ **DONE (2026-12-22)** — spike job green (runs 50933538493, 50934618027) with the verdict table recorded in §5 1b below: PP-OCRv5 quality OK (multiline CER 0.02, RTL order correct) → kept as the Arabic engine; Tesseract4Android contingency recorded but **not activated** |
+| **1b. Arabic OCR spike (early — per approval #6)** | CI job: download `arabic_PP-OCRv5_mobile_rec` (+v3) ONNX and run them on rendered Arabic sample images with known ground truth — clean renders and degraded scans; measure CER **and** right-to-left correctness (character logical order after the Paddle arabic-dict reversal, line visual→logical bidi order, Arabic-Indic digits ٠–٩, Latin embedded in Arabic lines) | Measurements recorded (runs 50933538493, 50934618027) but **engine decision UNDECIDED** (verdict rejected 2026-12-22 — see §5 1b). The gate now lives in the **pre-Phase-4 bake-off**: root-cause the clean-line cutoff + Tesseract (ara+eng) comparison on the same fixtures + real-looking screenshots, engine chosen **by the numbers** |
 | **2. Core on mobile** | Data dir via app paths, config, single-Activity window, storage permission flow in setup, desktop-only crates gated (`tray-icon`, `global-shortcut`, `auto-launch`, `interprocess`, `open`, updater) | App launches on emulator; setup flow reachable; workflows green; desktop green |
 | **3. Indexing + extraction** | Walker/arena/SQLite/Tantivy up on Android; all pure-Rust extractors (PDF, Office, EPUB/ODT/ODF, RTF, email, parquet, delimited, markdown, text/code); incremental + watcher + WorkManager/foreground service; battery pacing via BatteryManager; crawl modes | Workflows green; **tests** (Rust unit + fixture extraction on host) pass; on-device indexing *documented as untested* unless a device run happens |
 | **4. OCR on-device** | `libonnxruntime.so` arm64 in `jniLibs`, `ort` load path, PP-OCRv6 packs, Indra pack, scanned-PDF OCR, thumbnails; Arabic rec pack per the 1b verdict (or Tesseract4Android contingency); graceful degradation when runtime missing | Workflows green (APK contains the .so); OCR engine self-checks in `Doctor`; device behavior listed as untested pending hardware |
@@ -391,9 +391,17 @@ are never committed — CI downloads them). CI job: `.github/workflows/arabic-oc
   diacritics/tatweel), reversed-output detection (logical vs visual order),
   multi-line ordering, Arabic-Indic digit-run fidelity. Results land in
   `out/results.json` (CI artifact `arabic-ocr-spike-results`) + the job summary.
-- **Verdict (runs 50933538493 / 50934618027, 2026-12-22): KEEP PP-OCRv5 mobile
-  as the Arabic engine — Tesseract4Android contingency stays recorded but is
-  NOT activated.** Measured (CER normalized, merged-line rec recipe above):
+- **Verdict: UNDECIDED — مرفوض الحكم السابق (قرار المستخدم 2026-12-22).**
+  The earlier "keep PP-OCRv5" verdict is withdrawn: 4 of 5 samples had 40–75%
+  CER **including clean text** (tail loss on clean_simple, dropped digits/Latin),
+  which is not acceptable for an indexing engine. The numbers below remain as
+  measurements only. **Before Phase 4** the engine is chosen by a bake-off
+  (see "Pre-Phase-4 engine bake-off" below): root-cause the clean-line cut-off,
+  compare Tesseract (ara+eng) on the same fixtures plus real-looking
+  screenshots, and pick by the numbers.
+
+  Measured 2026-12-22 (runs 50933538493 / 50934618027; merged-line rec recipe
+  above; data only, NOT a verdict):
 
   | fixture | expected | actual (merged rec) | CER norm |
   |---|---|---|---|
@@ -432,6 +440,29 @@ are never committed — CI downloads them). CI job: `.github/workflows/arabic-oc
   - Model download in the app: modelscope URL pinned to `resolve/v3.10.0/…`;
     the app should mirror/pin both ONNX files with these SHA-256 in the pack
     downloader (never commit models).
+
+### Pre-Phase-4 engine bake-off (user requirement, 2026-12-22 — blocking Phase 4)
+
+Phase 4 (OCR on-device) must not start until this bake-off is done and the
+engine is **chosen by the numbers** (not by narrative). Deliverables, all in
+the `tools/arabic-ocr-spike/` CI harness so results are reproducible:
+
+1. **Root-cause the clean-line cut-off / over-fragmentation** (clean_simple
+   tail loss; det word-fragmentation; the 8×8-crop bug class): instrumented
+   det output (box coords, scores), and the ink-column strip-extent fix
+   measured — clean samples must reach low CER (< 0.05) or the fix is
+   documented as insufficient.
+2. **Tesseract comparison on the SAME fixtures, `ara+eng`** (e.g.
+   `tesserocr`/`pytesseract` in CI with `tesseract-ocr-ara`+`eng` traineddata):
+   same expected.json, same CER (raw + normalized) + RTL-order probes.
+3. **Real-looking screenshots**: add fixtures that look like real phone
+   screenshots/photos of Arabic documents and Arabic UI screens (rendered
+   pseudo-screenshots with UI chrome, anti-aliased small text, subtle
+   compression — not just Amiri on white), same ground truth discipline.
+4. **Decision table**: per-fixture CER PP-OCRv5 vs Tesseract(ara+eng), plus
+   rec speed per megapixel and model sizes; ties broken by RTL-order
+   correctness, then size/speed. The winner is recorded here as THE Arabic
+   engine (the loser may still serve as fallback/contingency).
 
 ## 6. Testing policy (no feature is claimed without evidence)
 
