@@ -97,7 +97,7 @@ jobs:
       # Rust core for aarch64-linux-android, and packages the APK through
       # Gradle with the fixed debug keystore (ANDROID_PLAN.md §4).
       - name: Build debug APK (arm64)
-        run: bun run tauri android build --debug --target aarch64
+        run: bash ci/android/build-apk.sh aarch64
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -110,7 +110,7 @@ jobs:
       # on it), so build the same debug sources for x86_64 and upload them
       # for the smoke-test job below.
       - name: Build debug APK (x86_64, emulator only)
-        run: bun run tauri android build --debug --target x86_64
+        run: bash ci/android/build-apk.sh x86_64
 
       - name: Upload x86_64 APK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
