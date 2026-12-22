@@ -28,7 +28,8 @@ TMP="${RUNNER_TEMP:-/tmp}"
 STEP="setup"
 
 escape() { sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\r//g;s/\n/%0A/g'; }
-report() { echo "::$1 title=$2::$(printf '%s' "$3" | head -c 6000 | escape)"; }
+# GitHub cuts an annotation at 4096 bytes, line breaks included.
+report() { echo "::$1 title=$2::$(printf '%s' "$3" | head -c 3900 | escape)"; }
 
 fail() {
   echo "FAILED at [$STEP]: $1"
@@ -66,8 +67,8 @@ from PIL import Image
 out = io.BytesIO()
 Image.open(sys.argv[1]).convert("RGB").quantize(8).save(out, "PNG", optimize=True)
 data = base64.b64encode(out.getvalue()).decode()
-for n, i in enumerate(range(0, min(len(data), 40000), 5000)):
-    print(f"::warning title=screen.png.b64 {n}::{data[i:i + 5000]}")
+for n, i in enumerate(range(0, min(len(data), 32000), 4000)):
+    print(f"::warning title=screen.png.b64 {n}::{data[i:i + 4000]}")
 PY
 }
 
@@ -277,7 +278,15 @@ adb shell input text resume
 # The home screen lists the file under Recent, so its name alone proves nothing:
 # only a live search shows a result count.
 wait_text '^[1-9][0-9]* results?$' 30 || fail "typing did not search: $(nodes | head -c 3000)"
-wait_text 'resume نسخة' 10 || fail "the Arabic file is not in the results"
+if ! wait_text 'resume نسخة' 10; then
+  report notice "Results: full tree" "$(nodes)"
+  adb shell input keyevent KEYCODE_BACK
+  sleep 2
+  report notice "Results: keyboard hidden" "$(nodes | grep -vE '^(View|FrameLayout|LinearLayout) [^ ]+ $')"
+  tap_text '^ ?List' && sleep 2
+  report notice "Results: list layout" "$(nodes | grep -vE '^(View|FrameLayout|LinearLayout) [^ ]+ $')"
+  fail "the Arabic file is not in the results"
+fi
 
 STEP="tap without a viewer"
 for other in $(adb shell cmd package query-activities --brief -a android.intent.action.VIEW \
