@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 # Arabic OCR spike runner (ANDROID_PLAN.md Phase 1b).
 #
-# Feeds the committed fixture images to PP-OCRv5 mobile (det: ch_PP-OCRv5_det_mobile,
-# rec: arabic_PP-OCRv5_rec_mobile) via RapidOCR, then compares against
-# expected.json:
-#   - per-fixture text accuracy (CER raw + normalized),
-#   - RTL order: does the recogniser return logical order or reversed
-#     (visual) order? Do multi-line results preserve top-to-bottom order?
-#   - Arabic-Indic digit handling.
+# Measures PP-OCRv5 mobile (det: ch_PP-OCRv5_det_mobile, rec:
+# arabic_PP-OCRv5_rec_mobile) on the committed fixtures:
 #
-# Models are fetched by RapidOCR itself (modelscope mirror) on first run and
-# cached under $OCR_MODEL_DIR (default: rapidocr's own models dir). The
-# committed expected.json + fixtures pin what is being measured; SHA-256 of
-# the downloaded ONNX files is printed for provenance.
+#   1. default RapidOCR pipeline output (fragments, coords, scores) — evidence,
+#   2. "merged-line rec": same-y fragments are merged into line strips and each
+#      strip is re-recognised as one line (use_det=False) — this is the trivial
+#      post-processing the app can implement (plan row 39), so it is the fair
+#      quality measure of the rec model,
+#   3. dict variant: rec with the committed arabic_dict.txt forced
+#      (rec_keys_path) vs the ONNX-embedded charset,
+#   4. RTL order: fragments -> visual order (x sort) -> logical order via
+#      word-level bidi (Arabic runs reversed, Latin/digit runs kept LTR),
+#      Arabic-Indic digit-run fidelity,
+#   5. CER raw + normalized (أإآ→ا, ة→ه, ى→ي, strip diacritics/tatweel).
 #
-# The spike is a measurement, not a gate: exit code is 0 when the pipeline
-# ran (even with poor accuracy). A non-zero exit means the pipeline itself
-# is broken.
+# Models are downloaded by RapidOCR (modelscope) on first run and cached under
+# $OCR_MODEL_DIR. SHA-256 is printed and checked against the pinned mirror
+# (alhusamia/nazra-models v1 = RapidOCR v3.10.0 copies).
+#
+# Measurement, not a gate: exit 0 when the pipeline ran; non-zero only when
+# the pipeline itself is broken.
 
 import hashlib
 import json
@@ -30,8 +35,6 @@ EXPECTED = ROOT / "expected.json"
 DICT_PATH = ROOT / "arabic_dict.txt"
 OUT_DIR = ROOT / "out"
 
-# Known SHA-256 of the RapidOCR v3.10.0 mirror (alhusamia/nazra-models v1),
-# for provenance of whatever RapidOCR downloads.
 KNOWN_SHA256 = {
     "arabic_PP-OCRv5_rec_mobile.onnx": "c1192e632d0baa9146ae5b756a0e635e3dc63c1733737ebfd1629e87144e9295",
     "ch_PP-OCRv5_det_mobile.onnx": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
@@ -40,7 +43,6 @@ KNOWN_SHA256 = {
 
 
 def normalize(s: str) -> str:
-    """Search-style Arabic normalization (ANDROID_PLAN.md Phase 1b spec)."""
     out = []
     for ch in s:
         o = ord(ch)
@@ -78,36 +80,79 @@ def cer(actual: str, expected: str, norm: bool) -> float:
     return levenshtein(actual, expected) / len(expected)
 
 
+def is_arabic_word(w: str) -> bool:
+    return any("\u0600" <= ch <= "\u06ff" or "\ufb50" <= ch <= "\ufdff" for ch in w)
+
+
+def visual_to_logical(words: list[str]) -> str:
+    """Word-level visual->logical reordering for an RTL line (plan row 39).
+
+    The det/rec fragments arrive in visual order (left-to-right as laid out in
+    the image). For RTL text the logical order is the reverse of the visual
+    word sequence; Latin/digit words stay intact as atoms (word granularity).
+    Character-fragment boxes that split one word are joined without space.
+    """
+    out = []
+    for w in reversed(words):
+        if out and not is_arabic_word(out[-1]) and not is_arabic_word(w):
+            out[-1] = out[-1] + w  # two fragments of one Latin/number word
+        elif out and is_arabic_word(out[-1]) and is_arabic_word(w) and len(w) <= 2 and len(out[-1]) <= 2:
+            out[-1] = out[-1] + w  # short Arabic fragments of one word
+        else:
+            out.append(w)
+    return " ".join(out)
+
+
+def box_pts(box):
+    if box is None:
+        return None
+    return box.tolist() if hasattr(box, "tolist") else [list(p) for p in box]
+
+
+def bbox_of(box):
+    pts = box_pts(box)
+    if not pts:
+        return (0, 0, 0, 0)
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
 def extract(res):
-    """Return list of (box, text, score) from RapidOCR output, defensively."""
+    """(box, text, score) triples from RapidOCR output, defensively."""
     txts = getattr(res, "txts", None)
     scores = getattr(res, "scores", None)
     boxes = getattr(res, "boxes", None)
     if txts is None and isinstance(res, (tuple, list)):
         for part in res:
-            if isinstance(part, (list, tuple)) and part and isinstance(part[0], str):
+            if isinstance(part, (tuple, list)) and part and isinstance(part[0], str):
                 txts = part
                 break
-    if boxes is None and isinstance(res, (tuple, list)):
-        for part in res:
-            if hasattr(part, "shape") and len(part) >= 4:
-                boxes = part
-                break
     txts = list(txts or [])
-    scores = list(scores or []) if scores is not None else [float("nan")] * len(txts)
+    scores = [float(s) for s in scores] if scores is not None else [float("nan")] * len(txts)
     boxes = list(boxes) if boxes is not None else [None] * len(txts)
     return list(zip(boxes, txts, scores))
 
 
-def sort_top_down(items):
-    def top_y(item):
-        box = item[0]
-        if box is None:
-            return 0.0
-        pts = box if not hasattr(box, "tolist") else box.tolist()
-        return min(p[1] for p in pts)
-
-    return sorted(items, key=top_y)
+def group_lines(items, y_tol_ratio=0.6):
+    """Group fragments into lines by y-band; return bands sorted top->bottom."""
+    if not items:
+        return []
+    heights = [bbox_of(b)[3] - bbox_of(b)[1] for b, _, _ in items if b is not None]
+    y_tol = max(12.0, (sorted(heights)[len(heights) // 2] if heights else 20) * y_tol_ratio)
+    bands = []
+    for it in items:
+        x0, y0, x1, y1 = bbox_of(it[0])
+        cy = (y0 + y1) / 2
+        for band in bands:
+            if abs(band["cy"] - cy) <= y_tol:
+                band["items"].append(it)
+                band["cy"] = sum((bbox_of(b[0])[1] + bbox_of(b[0])[3]) / 2 for b in band["items"]) / len(band["items"])
+                break
+        else:
+            bands.append({"cy": cy, "items": [it]})
+    bands.sort(key=lambda b: b["cy"])
+    return bands
 
 
 def digits(s: str) -> str:
@@ -124,22 +169,23 @@ def sha256_of(path: Path) -> str:
 
 def model_provenance() -> list[str]:
     lines = []
-    roots = [os.environ.get("OCR_MODEL_DIR") or str(Path.home() / ".cache" / "rapidocr-models")]
-    for root in roots:
-        for p in sorted(Path(root).rglob("*.onnx")):
-            digest = sha256_of(p)
-            known = KNOWN_SHA256.get(p.name)
-            verdict = "MATCHES nazra-mirror pin" if known == digest else (
-                "DIFFERS from pin" if known else "not pinned")
-            lines.append(f"model {p.name}: sha256={digest} ({verdict})")
+    root = os.environ.get("OCR_MODEL_DIR") or str(Path.home() / ".cache" / "rapidocr-models")
+    for p in sorted(Path(root).rglob("*.onnx")):
+        digest = sha256_of(p)
+        known = KNOWN_SHA256.get(p.name)
+        verdict = "MATCHES pin" if known == digest else ("DIFFERS from pin" if known else "unpinned")
+        lines.append(f"model {p.name}: sha256={digest} ({verdict})")
     return lines
 
 
-def md_escape(s: str) -> str:
+def md(s: str) -> str:
     return s.replace("|", "\\|").replace("\n", " ⏎ ")
 
 
 def main() -> int:
+    import numpy as np
+    from PIL import Image
+
     spec = json.loads(EXPECTED.read_text(encoding="utf-8"))
 
     try:
@@ -149,93 +195,135 @@ def main() -> int:
         print(f"FATAL: rapidocr import failed: {e}")
         return 1
 
-    params = {
+    base_params = {
         "Det.lang_type": "ch",
         "Det.ocr_version": OCRVersion.PPOCRV5,
         "Det.model_type": ModelType.MOBILE,
         "Rec.lang_type": "arabic",
         "Rec.ocr_version": OCRVersion.PPOCRV5,
         "Rec.model_type": ModelType.MOBILE,
-        "Rec.rec_keys_path": str(DICT_PATH),
         "Global.use_cls": False,
         "Global.log_level": "warning",
     }
     model_dir = os.environ.get("OCR_MODEL_DIR")
     if model_dir:
-        params["Global.model_root_dir"] = model_dir
+        base_params["Global.model_root_dir"] = model_dir
+
+    params_with_dict = dict(base_params, **{"Rec.rec_keys_path": str(DICT_PATH)})
+    json_params = {k: str(v) for k, v in params_with_dict.items()}
 
     print("== Arabic OCR spike (Phase 1b) ==")
-    print(f"engine: RapidOCR det=ch_PP-OCRv5_det_mobile rec=arabic_PP-OCRv5_rec_mobile")
+    print("engine: RapidOCR det=ch_PP-OCRv5_det_mobile rec=arabic_PP-OCRv5_rec_mobile")
     print(f"dict:   {DICT_PATH}")
     try:
-        engine = RapidOCR(params=params)
+        engine_dict = RapidOCR(params=params_with_dict)
+        engine_plain = RapidOCR(params=base_params)
     except Exception as e:
-        print(f"FATAL: engine init failed (model download?): {e}")
+        print(f"FATAL: engine init failed: {e}")
         return 1
 
-    for line in model_provenance():
-        print(line)
-
+    results = {}
     rows = []
     findings = []
-    results = {}
 
     for name, item in spec.items():
         expected_lines = item.get("lines") or [item["text"]]
         expected_text = "\n".join(expected_lines)
-        img = FIXTURES / f"{name}.png"
+        img_path = FIXTURES / f"{name}.png"
+        img = np.asarray(Image.open(img_path).convert("RGB"))
+
         try:
-            raw = engine(str(img))
+            raw = engine_dict(str(img_path))
         except Exception as e:
             print(f"FATAL: inference failed on {name}: {e}")
             return 1
-        items = sort_top_down(extract(raw))
-        actual_lines = [t for _, t, _ in items]
-        scores = [s for _, _, s in items]
-        actual_text = "\n".join(actual_lines)
 
-        cer_raw = cer(actual_text, expected_text, norm=False)
-        cer_norm = cer(actual_text, expected_text, norm=True)
+        items = extract(raw)
+        bands = group_lines(items)
 
-        # RTL order probes
-        rev_cer = cer(actual_text[::-1], expected_text, norm=True)
-        reversed_like = cer_norm > 0.25 and rev_cer < cer_norm * 0.5
-        order_flag = []
-        if reversed_like:
-            order_flag.append("OUTPUT REVERSED (visual order)")
-        if len(expected_lines) > 1 and len(actual_lines) == len(expected_lines):
-            fwd = sum(cer(a, e, True) for a, e in zip(actual_lines, expected_lines)) / len(expected_lines)
-            bwd = sum(cer(a, e, True) for a, e in zip(actual_lines, expected_lines[::-1])) / len(expected_lines)
-            if bwd < fwd * 0.5:
-                order_flag.append("LINES BOTTOM-UP")
+        # --- merged-line rec (the app-side fix): crop each y-band strip and
+        # recognise it as a single line with both charset variants.
+        merged_dict_lines, merged_plain_lines, band_info = [], [], []
+        pad = 8
+        for band in bands:
+            xs0 = min(bbox_of(b[0])[0] for b in band["items"]) - pad
+            ys0 = min(bbox_of(b[0])[1] for b in band["items"]) - pad
+            xs1 = max(bbox_of(b[0])[2] for b in band["items"]) + pad
+            ys1 = max(bbox_of(b[0])[3] for b in band["items"]) + pad
+            h, w = img.shape[:2]
+            crop = img[max(0, int(ys0)): min(h, int(ys1)), max(0, int(xs0)): min(w, int(xs1))]
+            if crop.size == 0:
+                continue
+            t_dict = (extract(engine_dict(crop, use_det=False, use_cls=False) or []) or [("", )])[0]
+            t_plain = (extract(engine_plain(crop, use_det=False, use_cls=False) or []) or [("", )])[0]
+            t_dict = t_dict[1] if len(t_dict) > 1 else ""
+            t_plain = t_plain[1] if len(t_plain) > 1 else ""
+            vis_words = [b[1] for b in sorted(band["items"], key=lambda b: bbox_of(b[0])[0])]
+            merged_dict_lines.append(t_dict)
+            merged_plain_lines.append(t_plain)
+            band_info.append({
+                "y": round(band["cy"], 1),
+                "fragments": [{"x": round(bbox_of(b[0])[0], 1), "t": b[1],
+                               "score": round(float(b[2]), 3)} for b in band["items"]],
+                "visual_fragments_join": " ".join(vis_words),
+                "logical_fragments_join": visual_to_logical(vis_words),
+                "merged_rec_with_dict": t_dict,
+                "merged_rec_embedded": t_plain,
+            })
 
-        d_exp, d_act = digits(expected_text), digits(actual_text)
+        merged_dict_text = "\n".join(merged_dict_lines)
+        merged_plain_text = "\n".join(merged_plain_lines)
+
+        # fragment-level reconstruction (what zero-rec-cost post-processing gives)
+        frag_lines = [visual_to_logical([b[1] for b in sorted(band["items"], key=lambda b: bbox_of(b[0])[0])]) for band in bands]
+        frag_text = "\n".join(frag_lines)
+
+        c = {
+            "fragments_cer_norm": cer(frag_text, expected_text, True),
+            "merged_dict_cer_norm": cer(merged_dict_text, expected_text, True),
+            "merged_embedded_cer_norm": cer(merged_plain_text, expected_text, True),
+            "merged_dict_cer_raw": cer(merged_dict_text, expected_text, False),
+        }
+
+        flags = []
+        d_exp, d_act = digits(expected_text), digits(merged_dict_text)
         if d_exp and d_exp != d_act:
-            order_flag.append(f"DIGITS exp={d_exp} act={d_act}")
+            flags.append(f"DIGITS exp={d_exp} act={d_act}")
         elif d_exp:
-            order_flag.append("digits OK")
+            flags.append("digits OK")
+        rev = cer(merged_dict_text[::-1], expected_text, True)
+        if c["merged_dict_cer_norm"] > 0.25 and rev < c["merged_dict_cer_norm"] * 0.5:
+            flags.append("MERGED OUTPUT REVERSED")
+        if len(expected_lines) > 1 and len(merged_dict_lines) == len(expected_lines):
+            bwd = sum(cer(a, e, True) for a, e in zip(merged_dict_lines, expected_lines[::-1])) / len(expected_lines)
+            fwd = sum(cer(a, e, True) for a, e in zip(merged_dict_lines, expected_lines)) / len(expected_lines)
+            if bwd < fwd * 0.5:
+                flags.append("LINES BOTTOM-UP")
 
-        rows.append((name, expected_text, actual_text, cer_raw, cer_norm, "; ".join(order_flag) or "-"))
+        rows.append((name, expected_text, merged_dict_text,
+                     c["merged_dict_cer_norm"], c["fragments_cer_norm"],
+                     c["merged_embedded_cer_norm"], "; ".join(flags) or "-"))
         results[name] = {
             "expected": expected_lines,
-            "actual_lines": actual_lines,
-            "scores": [float(s) for s in scores],
-            "cer_raw": cer_raw,
-            "cer_normalized": cer_norm,
-            "reversed_like": reversed_like,
-            "flags": order_flag,
+            "metrics": c,
+            "flags": flags,
+            "merged_rec_with_dict": merged_dict_lines,
+            "merged_rec_embedded": merged_plain_lines,
+            "bands": band_info,
         }
-        if reversed_like and actual_lines:
-            findings.append(
-                f"{name}: recogniser output looks REVERSED — naive rev() fix gives "
-                f"CER {rev_cer:.2f} vs raw {cer_norm:.2f} (mixed Latin/digits need real bidi)."
-            )
+
+        if c["merged_dict_cer_norm"] <= 0.15 and c["fragments_cer_norm"] > 0.3:
+            findings.append(f"{name}: line-merge post-processing fixes it "
+                            f"(CER {c['fragments_cer_norm']:.2f} -> {c['merged_dict_cer_norm']:.2f})")
+        if abs(c["merged_dict_cer_norm"] - c["merged_embedded_cer_norm"]) > 0.1:
+            findings.append(f"{name}: forced dict vs embedded charset differs "
+                            f"({c['merged_dict_cer_norm']:.2f} vs {c['merged_embedded_cer_norm']:.2f})")
 
     print()
-    print("| fixture | expected | actual (raw) | CER raw | CER norm | flags |")
-    print("|---|---|---|---|---|---|")
-    for name, exp, act, cr, cn, fl in rows:
-        print(f"| {name} | {md_escape(exp)} | {md_escape(act)} | {cr:.2f} | {cn:.2f} | {md_escape(fl)} |")
+    print("| fixture | expected | merged-rec actual | CER norm (merged) | CER norm (fragments) | CER norm (embedded dict) | flags |")
+    print("|---|---|---|---|---|---|---|")
+    for name, exp, act, cn, cf, ce, fl in rows:
+        print(f"| {name} | {md(exp)} | {md(act)} | {cn:.2f} | {cf:.2f} | {ce:.2f} | {md(fl)} |")
 
     if findings:
         print()
@@ -243,9 +331,12 @@ def main() -> int:
         for f in findings:
             print(f"- {f}")
 
+    for line in model_provenance():
+        print(line)
+
     OUT_DIR.mkdir(exist_ok=True)
     (OUT_DIR / "results.json").write_text(
-        json.dumps({"engine": params, "results": results}, ensure_ascii=False, indent=2),
+        json.dumps({"engine": json_params, "results": results}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     print(f"\nwrote {OUT_DIR / 'results.json'}")
@@ -254,9 +345,9 @@ def main() -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write("## Arabic OCR spike results\n\n")
-            fh.write("| fixture | expected | actual | CER norm | flags |\n|---|---|---|---|---|\n")
-            for name, exp, act, cr, cn, fl in rows:
-                fh.write(f"| {name} | {md_escape(exp)} | {md_escape(act)} | {cn:.2f} | {md_escape(fl)} |\n")
+            fh.write("| fixture | expected | merged-rec actual | CER norm | flags |\n|---|---|---|---|---|\n")
+            for name, exp, act, cn, cf, ce, fl in rows:
+                fh.write(f"| {name} | {md(exp)} | {md(act)} | {cn:.2f} | {md(fl)} |\n")
     return 0
 
 
