@@ -112,11 +112,14 @@ if (!manifest.includes("com.gochi.kensaku.mob.FolderPickerActivity")) {
 // Read-only FileShareProvider: turns paths into content:// URIs so ACTION_VIEW
 // intents can hand files to other apps (phone-test bug 7 — raw file:// is
 // rejected and nothing opened). Serves only /storage and the app's own data.
+// The authority must differ from the template's androidx FileProvider
+// (`${applicationId}.fileprovider`): Android keeps only one provider per
+// authority, and which one won depended on manifest order.
 if (!manifest.includes("com.gochi.kensaku.mob.FileShareProvider")) {
   const provider =
     "    <provider\n" +
     '        android:name="com.gochi.kensaku.mob.FileShareProvider"\n' +
-    '        android:authorities="com.gochi.kensaku.fileprovider"\n' +
+    '        android:authorities="com.gochi.kensaku.share"\n' +
     '        android:exported="false"\n' +
     '        android:grantUriPermissions="true" />';
   manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${provider}`);
@@ -132,6 +135,25 @@ if (!manifest.includes("com.gochi.kensaku.mob.OpenProbeActivity")) {
   console.log("[android-prepare] registered OpenProbeActivity");
 }
 writeFileSync(manifestPath, manifest);
+
+// The launch window is drawn from the theme before any app code runs. Give it
+// the app's background (light and night) instead of the Material default.
+for (const variant of ["values", "values-night"]) {
+  const themesPath = join(genAndroid, "app", "src", "main", "res", variant, "themes.xml");
+  const themes = readFileSync(themesPath, "utf8");
+  if (themes.includes("kensaku_background")) continue;
+  const patched = themes.replace(
+    /<style name="Theme\.[^>]*[^/]>/,
+    (tag) =>
+      `${tag}\n        <item name="android:windowBackground">@color/kensaku_background</item>`,
+  );
+  if (patched === themes) {
+    console.error(`[android-prepare] no theme to patch in ${variant}/themes.xml`);
+    process.exit(1);
+  }
+  writeFileSync(themesPath, patched);
+  console.log(`[android-prepare] set the launch background in ${variant}/themes.xml`);
+}
 
 mkdirSync(join(genAndroid, "keystore"), { recursive: true });
 cpSync(keystore, join(genAndroid, "keystore", "debug.keystore"));

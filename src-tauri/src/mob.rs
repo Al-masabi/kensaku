@@ -122,6 +122,16 @@ pub fn show_in_folder(app: &tauri::AppHandle, path: &str) -> Result<(), String> 
         .map(|_| ())
 }
 
+/// Matches the native shell (loading screen background, system-bar icons) to
+/// the app theme. Cosmetic, so a failure is only logged.
+#[cfg(target_os = "android")]
+pub fn set_theme(app: &tauri::AppHandle, theme: &str) {
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(app);
+    if let Err(e) = mob.call_with("setTheme", serde_json::json!({ "theme": theme })) {
+        crate::say_err!("[Kensaku] could not apply the native theme: {e}");
+    }
+}
+
 /// Initializes the plugin. On Android this instantiates the Kotlin class;
 /// on desktop it registers nothing.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {

@@ -3,11 +3,13 @@ package com.gochi.kensaku.mob
 import android.app.Activity
 import android.os.Bundle
 import android.util.Log
+import app.tauri.plugin.PluginManager
 
 /**
  * Debug-only hook for the emulator smoke test: opens ("view") or reveals
  * ("show") a path passed as an intent extra through the same [FileOpener]
- * code the app uses. Always finishes immediately; on a release build it is
+ * code the app uses, or finishes the main activity while the process lives on
+ * ("finish-main"), which is what Back does before Android 12. Always finishes immediately; on a release build it is
  * inert, so an exported probe can do nothing.
  *
  *   adb shell am start -n com.gochi.kensaku/com.gochi.kensaku.mob.OpenProbeActivity \
@@ -23,6 +25,10 @@ class OpenProbeActivity : Activity() {
             val path = intent?.getStringExtra("path")
             val mode = intent?.getStringExtra("mode") ?: "view"
             val err = when {
+                mode == "finish-main" -> {
+                    PluginManager.activity?.finish()
+                    null
+                }
                 path == null -> "missing"
                 mode == "show" -> FileOpener.showInFolder(this, path)
                 else -> FileOpener.open(this, path)

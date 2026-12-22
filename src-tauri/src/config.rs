@@ -543,17 +543,27 @@ impl KensakuConfig {
     /// white screen at every relaunch (2026-12 phone test). The phone also
     /// never installs desktop releases. Clamp whatever a config file says.
     #[cfg(target_os = "android")]
-    pub(crate) fn normalize_platform(&mut self) {
-        if self.app_mode != "app" || self.auto_update || self.auto_install_updates {
-            self.app_mode = "app".to_string();
-            self.auto_update = false;
-            self.auto_install_updates = false;
-            let _ = self.save();
-        }
+    pub(crate) fn normalize_platform(&mut self) -> bool {
+        self.clamp_to_mobile()
     }
 
     #[cfg(not(target_os = "android"))]
-    pub(crate) fn normalize_platform(&mut self) {}
+    pub(crate) fn normalize_platform(&mut self) -> bool {
+        false
+    }
+
+    /// Resets the desktop-only choices. Returns whether anything changed.
+    /// Compiled on every platform so the rule is unit-tested on the host.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    fn clamp_to_mobile(&mut self) -> bool {
+        let changed = self.app_mode != "app" || self.auto_update || self.auto_install_updates;
+        if changed {
+            self.app_mode = "app".to_string();
+            self.auto_update = false;
+            self.auto_install_updates = false;
+        }
+        changed
+    }
 
     /// Resolves Kensaku's data/config directory.
     ///
@@ -718,15 +728,20 @@ impl KensakuConfig {
 
     /// Loads the config, clamped to what this platform can actually do.
     pub fn load() -> Self {
-        let mut cfg = Self::load_inner();
-        cfg.normalize_platform();
+        let (mut cfg, from_disk) = Self::load_inner();
+        // Persist the clamp only over a config that was actually read: saving
+        // defaults after a failed read would wipe the user's settings.
+        if cfg.normalize_platform() && from_disk {
+            let _ = cfg.save();
+        }
         cfg
     }
 
-    fn load_inner() -> Self {
+    /// The config plus whether it came from a readable file (not defaults).
+    fn load_inner() -> (Self, bool) {
         let path = Self::config_path();
         if !path.exists() {
-            return Self::default();
+            return (Self::default(), false);
         }
 
         let content = match fs::read_to_string(&path) {
@@ -737,7 +752,7 @@ impl KensakuConfig {
                     path.display(),
                     e
                 );
-                return Self::default();
+                return (Self::default(), false);
             }
         };
 
@@ -746,7 +761,7 @@ impl KensakuConfig {
                 if migrated {
                     let _ = cfg.save();
                 }
-                cfg
+                (cfg, true)
             }
             Err(e) => {
                 // Preserve the unreadable file instead of silently discarding
@@ -769,7 +784,7 @@ impl KensakuConfig {
                         copy_err
                     ),
                 }
-                Self::default()
+                (Self::default(), false)
             }
         }
     }
@@ -844,6 +859,25 @@ impl KensakuConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mobile_clamp_resets_a_saved_launcher_config() {
+        let mut cfg = KensakuConfig {
+            is_setup_complete: true,
+            app_mode: "launcher".to_string(),
+            auto_update: true,
+            auto_install_updates: true,
+            ..KensakuConfig::default()
+        };
+        assert!(cfg.clamp_to_mobile());
+        assert_eq!(cfg.app_mode, "app");
+        assert!(!cfg.auto_update && !cfg.auto_install_updates);
+        assert!(
+            cfg.is_setup_complete,
+            "the clamp must not touch other settings"
+        );
+        assert!(!cfg.clamp_to_mobile(), "a clamped config needs no save");
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()

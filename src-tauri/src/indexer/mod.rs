@@ -443,7 +443,9 @@ impl IndexerManager {
         };
         let content_rebuilt = content_index.as_ref().is_some_and(|index| index.rebuilt);
 
+        crate::crashlog::boot_mark("full-text index open");
         let metadata_store = Arc::new(RwLock::new(MetadataStore::new()));
+        crate::crashlog::boot_mark("metadata loaded");
         let unit_store = Arc::new(RwLock::new(UnitStore::new(EMBEDDING_DIM)));
         let visual_store = Arc::new(RwLock::new(crate::embed::visual::VisualStore::new(
             crate::embed::visual::VISUAL_DIM,
@@ -484,6 +486,8 @@ impl IndexerManager {
                 }
             }
         }
+
+        crate::crashlog::boot_mark("semantic model checked");
 
         // Load persisted units from database. These are required for semantic
         // search even if the user toggles the tier on later in this session, so

@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResult
 import app.tauri.Logger
 import app.tauri.annotation.ActivityCallback
@@ -31,10 +32,18 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import app.tauri.plugin.PluginManager
 import java.io.File
 
 @TauriPlugin
-class StoragePlugin(private val activity: Activity) : Plugin(activity) {
+class StoragePlugin(private val firstActivity: Activity) : Plugin(firstActivity) {
+
+  /**
+   * The activity on screen. The plugin outlives the activity it was created
+   * with: after Back, the next launch brings a new one into the same process.
+   */
+  private val activity: Activity
+    get() = PluginManager.activity ?: firstActivity
 
   private fun storageStatus(): JSObject {
     val res = JSObject()
@@ -246,6 +255,21 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
       }
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "showInFolder failed")
+    }
+  }
+
+  /** Matches the window background and system-bar icons to the app theme. */
+  @Command
+  fun setTheme(invoke: Invoke) {
+    val dark = invoke.getArgs().optString("theme", "dark") != "light"
+    val target = activity as? ComponentActivity
+    if (target == null) {
+      invoke.reject("no activity")
+      return
+    }
+    target.runOnUiThread {
+      AppTheme.set(target, dark)
+      invoke.resolve(JSObject())
     }
   }
 }

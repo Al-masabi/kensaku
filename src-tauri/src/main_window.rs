@@ -105,6 +105,14 @@ fn present(window: &WebviewWindow) {
 }
 
 fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    create_in(app, None)
+}
+
+/// Creates the main window. `activity_id` names the Android activity to attach
+/// to; elsewhere it is always `None`.
+fn create_in(app: &AppHandle, activity_id: Option<i32>) -> tauri::Result<WebviewWindow> {
+    #[cfg(not(target_os = "android"))]
+    let _ = activity_id;
     // In "app" mode the window is a normal application window: decorated,
     // opaque, in the dock/taskbar, and not pinned above other windows. In
     // "launcher" mode it stays frameless, off the taskbar, and floats like a
@@ -127,9 +135,13 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(target_os = "android")]
     let window = {
         let _ = launcher;
-        WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
-            .title("Kensaku")
-            .build()?
+        let mut builder =
+            WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+                .title("Kensaku");
+        if let Some(id) = activity_id {
+            builder = builder.activity_id(id);
+        }
+        builder.build()?
     };
     #[cfg(not(target_os = "android"))]
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
@@ -252,6 +264,30 @@ pub fn show(app: &AppHandle) {
     }
 }
 
+/// Gives a relaunched Android activity its webview.
+///
+/// The new activity can be created before the old one is destroyed. Our window
+/// label is taken until then, so wait for it off the event loop, which has to
+/// keep running to process that destruction.
+#[cfg(target_os = "android")]
+pub fn attach_to_activity(app: &AppHandle, activity_id: i32) {
+    crate::crashlog::info("relaunch into a live process");
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for _ in 0..60 {
+            if existing(&app).is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || match create_in(&handle, Some(activity_id)) {
+            Ok(window) => present(&window),
+            Err(e) => report_creation_failure(&handle, &e.to_string()),
+        });
+    });
+}
+
 /// Retries window creation while WebView2 reports `ERROR_BUSY`, without
 /// blocking the caller (setup or a tray handler). Creation has to happen on
 /// the main thread, so each attempt is posted there and the worker waits for
@@ -298,6 +334,11 @@ fn retry_create_when_idle(app: &AppHandle, first_error: String) {
 
 /// Hides the search window by destroying it, then returns freed memory.
 pub fn hide(app: &AppHandle) {
+    // An Android activity has no shortcut or tray to bring it back; destroying
+    // its webview would leave a blank screen.
+    if cfg!(target_os = "android") {
+        return;
+    }
     if let Some(window) = existing(app) {
         // Hide first, then destroy: on Windows, tearing down a visible
         // transparent + always-on-top window while WebView2 crashes out (the

@@ -222,6 +222,28 @@ pub fn info(message: &str) {
     );
 }
 
+/// When [`boot_start`] ran.
+static BOOT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Starts the startup clock. Only the app calls this; without it
+/// [`boot_mark`] stays silent, so the CLI, daemon and tests log nothing.
+pub fn boot_start() {
+    let _ = BOOT.set(std::time::Instant::now());
+}
+
+/// Records a startup milestone with the time since [`boot_start`].
+///
+/// Goes to the milestone log and to stderr (logcat on Android), so a slow
+/// launch is read off a log instead of guessed at.
+pub fn boot_mark(phase: &str) {
+    let Some(start) = BOOT.get() else {
+        return;
+    };
+    let line = format!("boot: {phase} at {}ms", start.elapsed().as_millis());
+    info(&line);
+    crate::say_err!("[Kensaku] {line}");
+}
+
 /// Whether a crash-log line describes a failure rather than a milestone.
 ///
 /// Builds before 1.0.16 wrote `INFO` lines into `crash.log`, so an existing

@@ -9,9 +9,11 @@ import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.util.Log
 import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.FileNotFoundException
@@ -101,7 +103,7 @@ class FileShareProvider : ContentProvider() {
     }
 
     companion object {
-        const val AUTHORITY = "com.gochi.kensaku.fileprovider"
+        const val AUTHORITY = "com.gochi.kensaku.share"
 
         fun uriFor(context: Context, file: File): Uri {
             val path = file.canonicalPath
@@ -135,40 +137,72 @@ class FileShareProvider : ContentProvider() {
 }
 
 /**
- * Opens or reveals a path in another app through [FileShareProvider]. Returns
- * null on success, otherwise a short error code ("no-app" / "missing") that
- * the Rust side maps to a translated message.
+ * Opens or reveals a path in another app. Returns null on success, otherwise a
+ * short error code ("no-app" / "missing") that the web UI maps to a translated
+ * message.
  */
 object FileOpener {
+    private const val TAG = "KensakuOpen"
+    private const val DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"
 
     fun open(activity: Activity, path: String): String? {
         val file = File(path)
-        if (!file.exists()) return "missing"
+        if (!file.exists()) return result("view", "missing")
         val uri = FileShareProvider.uriFor(activity, file)
-        val intent = Intent(Intent.ACTION_VIEW)
-        intent.setDataAndType(uri, FileShareProvider.mimeFor(file))
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            activity.startActivity(intent)
-            null
-        } catch (_: ActivityNotFoundException) {
-            "no-app"
+        val type = FileShareProvider.mimeFor(file)
+        // An unknown extension has no handler of its own; let the user pick
+        // any app that takes arbitrary files before giving up.
+        val types = if (type == "application/octet-stream") listOf(type, "*/*") else listOf(type)
+        for (candidate in types) {
+            val intent = Intent(Intent.ACTION_VIEW)
+            intent.setDataAndType(uri, candidate)
+            intent.addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+            )
+            if (start(activity, intent)) return result("view type=$candidate", null)
         }
+        return result("view type=$type", "no-app")
     }
 
+    /**
+     * Shows the containing folder in the system Files app. That app can only
+     * browse the system's own documents provider, so the folder is named by its
+     * document id there ("primary:Download/x"), not by a URI of ours.
+     */
     fun showInFolder(activity: Activity, path: String): String? {
         val file = File(path)
-        val dir = if (file.isDirectory) file else file.parentFile ?: return "missing"
-        if (!dir.exists()) return "missing"
-        val uri = FileShareProvider.uriFor(activity, dir)
+        val dir = if (file.isDirectory) file else file.parentFile
+        if (dir == null || !dir.isDirectory) return result("show", "missing")
+        val id = documentId(dir.canonicalPath) ?: return result("show", "no-app")
         val intent = Intent(Intent.ACTION_VIEW)
-        intent.setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            activity.startActivity(intent)
-            null
-        } catch (_: ActivityNotFoundException) {
-            "no-app"
-        }
+        intent.setDataAndType(
+            DocumentsContract.buildDocumentUri(DOCUMENTS_AUTHORITY, id),
+            DocumentsContract.Document.MIME_TYPE_DIR
+        )
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return result("show", if (start(activity, intent)) null else "no-app")
+    }
+
+    private fun start(activity: Activity, intent: Intent): Boolean = try {
+        activity.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+    /** "/storage/emulated/0/a/b" -> "primary:a/b", "/storage/1A2B-3C4D/a" -> "1A2B-3C4D:a". */
+    private fun documentId(path: String): String? {
+        val primary = Environment.getExternalStorageDirectory().canonicalPath
+        if (path == primary) return "primary:"
+        if (path.startsWith("$primary/")) return "primary:" + path.substring(primary.length + 1)
+        val rest = path.removePrefix("/storage/")
+        if (rest == path || rest.isEmpty() || rest.startsWith("emulated")) return null
+        return rest.substringBefore('/') + ":" + rest.substringAfter('/', "")
+    }
+
+    /** One logcat line per attempt. No path: file names are private. */
+    private fun result(what: String, error: String?): String? {
+        Log.i(TAG, if (error == null) "opened $what" else "failed $what error=$error")
+        return error
     }
 }

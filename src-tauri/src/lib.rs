@@ -83,6 +83,7 @@ fn instance_lock_path() -> PathBuf {
 /// * `Ok(None)` — another instance already holds the lock.
 /// * `Err(_)` — the lock file could not be created or opened. Startup continues
 ///   without the guard rather than bricking the app on a read-only config dir.
+#[cfg(not(target_os = "android"))]
 fn acquire_instance_lock() -> Result<Option<std::fs::File>, String> {
     let dir = KensakuConfig::config_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
@@ -106,6 +107,7 @@ fn acquire_instance_lock() -> Result<Option<std::fs::File>, String> {
 /// Request file a second launch writes to ask the running app to show (or
 /// toggle) its window. A file works on every OS and needs no sockets; the
 /// running app polls for it.
+#[cfg(not(target_os = "android"))]
 fn window_request_path() -> PathBuf {
     KensakuConfig::config_dir().join("window.request")
 }
@@ -115,6 +117,7 @@ fn window_request_path() -> PathBuf {
 /// A normal launch (Start menu, desktop shortcut) means "show the window".
 /// `--toggle` means show-or-hide, used by desktop shortcuts on Linux where
 /// global keys may be blocked.
+#[cfg(not(target_os = "android"))]
 fn request_window_and_exit(command: &str) -> ! {
     let path = window_request_path();
     if let Some(dir) = path.parent() {
@@ -125,6 +128,7 @@ fn request_window_and_exit(command: &str) -> ! {
 }
 
 /// Acquires the lock, exiting quietly when another instance is running.
+#[cfg(not(target_os = "android"))]
 fn acquire_instance_lock_or_exit() -> Option<std::fs::File> {
     match acquire_instance_lock() {
         Ok(Some(file)) => Some(file),
@@ -311,10 +315,8 @@ fn maybe_apply_pending_reset() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Startup phase timings ("boot: … at Nms") so a slow launch can be read
-    // off the crash log instead of guessed at (2026-12 phone test: ~5s of
-    // white screen before first paint).
-    let boot = std::time::Instant::now();
+    crashlog::boot_start();
+    crashlog::boot_mark("rust entry");
 
     // Before any worker thread can create an allocator arena: the arena cap
     // only applies to arenas created afterwards.
@@ -384,7 +386,13 @@ pub fn run() {
 
     // The GUI always takes its own lock, daemon or not. The daemon lock is a
     // different file: it guards the index owner, not the window.
+    //
+    // Android runs one process per app and starts it itself, so there is no
+    // second instance to guard against and no window request to serve.
+    #[cfg(not(target_os = "android"))]
     let instance_lock = acquire_instance_lock_or_exit();
+    #[cfg(target_os = "android")]
+    let instance_lock: Option<std::fs::File> = None;
 
     if let Some(file) = instance_lock {
         let _ = INSTANCE_LOCK.set(std::sync::Mutex::new(Some(file)));
@@ -392,13 +400,10 @@ pub fn run() {
 
     let config = KensakuConfig::load();
     crashlog::info(&format!(
-        "config loaded: setup_complete={} app_mode={} ocr_enabled={} engine={} (boot {}ms)",
-        config.is_setup_complete,
-        config.app_mode,
-        config.ocr_enabled,
-        config.ocr_engine,
-        boot.elapsed().as_millis()
+        "config loaded: setup_complete={} app_mode={} ocr_enabled={} engine={}",
+        config.is_setup_complete, config.app_mode, config.ocr_enabled, config.ocr_engine
     ));
+    crashlog::boot_mark("config loaded");
     indexer::extract::set_ocr_enabled(config.ocr_enabled);
     indexer::extract::image::set_ocr_max_image_bytes(config.ocr_max_image_bytes);
     indexer::extract::set_ocr_languages(config.ocr_languages.clone());
@@ -438,6 +443,8 @@ pub fn run() {
     // `IndexerManager::sync_ocr_state`, so it also runs in the daemon and
     // re-queues already-indexed images.
 
+    crashlog::boot_mark("ocr checked");
+
     let is_setup = config.is_setup_complete;
     // Desktop-app mode launches with its window visible; launcher mode starts
     // in the tray. Pending first-run setup always needs UI.
@@ -455,10 +462,7 @@ pub fn run() {
         }
         (manager, None)
     };
-    crashlog::info(&format!(
-        "boot: indexer ready at {}ms",
-        boot.elapsed().as_millis()
-    ));
+    crashlog::boot_mark("indexer ready");
 
     // When the PP-OCR pack finishes downloading, OCR every image that was
     // indexed without it. In daemon mode the daemon owns the index: re-sending
@@ -593,6 +597,7 @@ pub fn run() {
             // click that must reopen the hidden window). It drops a request
             // file; a plain launch shows, `--toggle` toggles. Cheap: one small
             // read every 150 ms, and a normal launch has no file to read.
+            #[cfg(not(target_os = "android"))]
             {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -709,10 +714,16 @@ pub fn run() {
                     main_window::apply_mode(&window, &config.app_mode);
                 }
                 main_window::show(app.handle());
-                crashlog::info(&format!(
-                    "boot: window shown at {}ms",
-                    boot.elapsed().as_millis()
-                ));
+                crashlog::boot_mark("window created");
+            }
+
+            // Match the native loading screen and system-bar icons of the next
+            // launch to the app theme. Before setup the UI follows the OS.
+            #[cfg(target_os = "android")]
+            if config.is_setup_complete {
+                let handle = app.handle().clone();
+                let theme = config.theme.clone();
+                std::thread::spawn(move || mob::set_theme(&handle, &theme));
             }
 
             // A dev session may have registered the debug binary for
@@ -723,7 +734,19 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while running Kensaku application")
-        .run(|_app, event| {
+        .run(|app, event| {
+            // Android destroys an activity (back gesture, memory pressure)
+            // while the process stays alive, because the exit below is
+            // prevented. The next launch then only creates a new, empty
+            // activity: without a webview attached to it the user gets a
+            // blank screen for as long as the process lives.
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::ActivityRequested { activity_id, .. } = &event {
+                main_window::attach_to_activity(app, *activity_id);
+            }
+            #[cfg(not(target_os = "android"))]
+            let _ = app;
+
             // Destroying the search window (hide) must not end the app. The
             // indexer, watcher and tray keep running. Only the tray's Quit
             // (app.exit) ends it, and that call is not prevented here.

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same values as --bg in src/App.css, so the native loading screen and
+         the web UI share one background. -->
+    <color name="kensaku_background">#FFFBFBFD</color>
+</resources>

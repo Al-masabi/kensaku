@@ -573,8 +573,10 @@ pub async fn set_theme(
             }
         }
     }
-    // Suppress unused-variable warning on non-Windows targets.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    crate::mob::set_theme(&app, &normalized);
+    // Suppress unused-variable warning on the other targets.
+    #[cfg(not(any(windows, target_os = "android")))]
     let _ = app;
 
     Ok(())
