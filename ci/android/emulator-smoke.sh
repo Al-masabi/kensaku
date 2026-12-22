@@ -35,15 +35,32 @@ fail() {
   local log
   log="$(adb logcat -d -v time 2>/dev/null |
     grep -E 'KensakuBoot|KensakuOpen|KensakuViewer|RustStdoutStderr|Tauri|AndroidRuntime|FATAL|chromium|ActivityTaskManager: (START|Displayed)' |
-    grep -v s_glBind | tail -n 40 | cut -c1-240)"
+    grep -vE 's_glBind|D.AndroidRuntime|I.AndroidRuntime|nativeloader' | tail -n 25 | cut -c1-200)"
   report error "Smoke failed: $STEP" "$1
 --- focus
 $(adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp')
---- screen text
-$(screen_text | head -n 40)
+--- screen
+$(nodes | grep -vE '^(View|FrameLayout|LinearLayout) [^ ]+ $' | head -c 2500)
 --- logcat
 $log"
+  screenshot
   exit 1
+}
+
+# The screen as an 8-colour PNG, base64 in warning annotations: artifacts and
+# logs cannot be read through the API, annotations can.
+screenshot() {
+  adb exec-out screencap -p > "$TMP/screen.png" || return 0
+  python3 -c 'import PIL' 2>/dev/null || pip install -q --break-system-packages pillow >/dev/null 2>&1
+  python3 - "$TMP/screen.png" <<'PY' || return 0
+import base64, io, sys
+from PIL import Image
+out = io.BytesIO()
+Image.open(sys.argv[1]).convert("RGB").quantize(8).save(out, "PNG", optimize=True)
+data = base64.b64encode(out.getvalue()).decode()
+for n, i in enumerate(range(0, min(len(data), 40000), 5000)):
+    print(f"::warning title=screen.png.b64 {n}::{data[i:i + 5000]}")
+PY
 }
 
 # All text the accessibility tree exposes, which includes the web page.
