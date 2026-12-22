@@ -256,6 +256,15 @@ launch
 wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
 report notice "Boot: cold relaunch (index + model)" "$(timings)"
 
+STEP="Play services restart"
+# Android kills the clients of a dying content provider, so an app that uses one
+# from Play services disappears whenever those restart or update.
+PID="$(adb shell pidof $PKG)"
+sleep 3
+adb shell 'kill -9 $(pidof com.google.android.gms.persistent)' || echo "::warning::Play services is not running"
+sleep 3
+[ "$(adb shell pidof $PKG)" = "$PID" ] || fail "the app was killed together with Play services"
+
 # --- 4. Back, then launch into the live process ----------------------------
 STEP="back then relaunch"
 PID="$(adb shell pidof $PKG)"
@@ -277,16 +286,17 @@ sleep 1
 adb shell input text resume
 # The home screen lists the file under Recent, so its name alone proves nothing:
 # only a live search shows a result count.
-wait_text '^[1-9][0-9]* results?$' 30 || fail "typing did not search: $(nodes | head -c 3000)"
-if ! wait_text 'resume نسخة' 10; then
-  report notice "Results: full tree" "$(nodes)"
-  adb shell input keyevent KEYCODE_BACK
-  sleep 2
-  report notice "Results: keyboard hidden" "$(nodes | grep -vE '^(View|FrameLayout|LinearLayout) [^ ]+ $')"
-  tap_text '^ ?List' && sleep 2
-  report notice "Results: list layout" "$(nodes | grep -vE '^(View|FrameLayout|LinearLayout) [^ ]+ $')"
-  fail "the Arabic file is not in the results"
-fi
+wait_text '^1 result$' 30 || fail "typing did not find exactly the one matching file"
+
+# The WebView of this system image does not expose the result cards to
+# uiautomator, although they are on screen. Tap where the only card is, right
+# under the toolbar; which file it was is proven by the app that receives it.
+tap_result() {
+  local bottom
+  bottom="$(nodes | sed -nE 's/^.*\[[0-9]+,[0-9]+\]\[[0-9]+,([0-9]+)\] Sort results$/\1/p' | tail -n 1)"
+  [ -n "$bottom" ] || return 1
+  adb shell input tap 160 $((bottom + 60))
+}
 
 STEP="tap without a viewer"
 for other in $(adb shell cmd package query-activities --brief -a android.intent.action.VIEW \
@@ -294,7 +304,7 @@ for other in $(adb shell cmd package query-activities --brief -a android.intent.
   adb shell pm disable-user --user 0 "$other" >/dev/null
 done
 adb logcat -c
-tap_text 'resume نسخة' || fail "cannot find the result to tap"
+tap_result || fail "cannot find the result to tap"
 wait_log 'KensakuOpen.*error=no-app' 15 || fail "expected no-app, got: $(adb logcat -d -s KensakuOpen | tail -n 3)"
 wait_text 'No app on this device can open this file' 10 || fail "no message shown to the user"
 
@@ -302,7 +312,7 @@ STEP="tap with a viewer"
 bash "$(dirname "$0")/test-viewer/build.sh" "$TMP/viewer.apk" || fail "test viewer does not build"
 adb install -r "$TMP/viewer.apk" || fail "test viewer does not install"
 adb logcat -c
-tap_text 'resume نسخة' || fail "cannot find the result to tap"
+tap_result || fail "cannot find the result to tap"
 wait_log 'KensakuViewer.*read type=application/pdf head=%PDF-1.4 name=resume نسخة نهائية 2026.pdf' 20 ||
   fail "the viewer did not get the file: $(adb logcat -d -s KensakuViewer KensakuOpen | tail -n 4)"
 OPENED="$(adb logcat -d -s KensakuViewer | tail -n 1)"

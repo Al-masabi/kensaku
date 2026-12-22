@@ -134,6 +134,28 @@ if (!manifest.includes("com.gochi.kensaku.mob.OpenProbeActivity")) {
   manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${probe}`);
   console.log("[android-prepare] registered OpenProbeActivity");
 }
+// appcompat fetches an emoji font from Google Play services at startup. Android
+// kills every app holding that provider whenever Play services restarts, which
+// closed Kensaku in front of the user. All its text is drawn by the webview.
+if (!manifest.includes("EmojiCompatInitializer")) {
+  if (!manifest.includes("xmlns:tools=")) {
+    manifest = manifest.replace(
+      "<manifest",
+      '<manifest xmlns:tools="http://schemas.android.com/tools"',
+    );
+  }
+  const startup =
+    "    <provider\n" +
+    '        android:name="androidx.startup.InitializationProvider"\n' +
+    '        android:authorities="${applicationId}.androidx-startup"\n' +
+    '        android:exported="false"\n' +
+    '        tools:node="merge">\n' +
+    '        <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer"' +
+    ' tools:node="remove" />\n' +
+    "    </provider>";
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${startup}`);
+  console.log("[android-prepare] removed the Play services emoji font");
+}
 writeFileSync(manifestPath, manifest);
 
 // The launch window is drawn from the theme before any app code runs. Give it
