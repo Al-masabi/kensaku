@@ -2369,7 +2369,11 @@ mod tests {
             1,
             &[("resume".to_string(), vec!["cv".to_string()])],
         );
-        let names: Vec<_> = response.results.iter().map(|r| r.name.as_str()).collect();
+        let names: Vec<_> = response
+            .results
+            .iter()
+            .map(|r| r.filename.as_str())
+            .collect();
         assert_eq!(names, [name]);
     }
 
