@@ -2356,8 +2356,12 @@ mod tests {
         let temp = temp_index("alias-name");
         let mut metadata = MetadataStore::without_db();
         let name = "resume نسخة نهائية 2026.pdf";
-        metadata.add(entry(1, &format!("/docs/{name}"), name));
-        metadata.add(entry(2, "/docs/notes.txt", "notes.txt"));
+        for (id, name) in [(1, name), (2, "notes.txt")] {
+            let mut file = entry(id, &format!("/docs/{name}"), name);
+            // As the walker does; the filename search skips a file without it.
+            file.char_bloom = crate::search::fuzzy::compute_char_mask(name);
+            metadata.add(file);
+        }
 
         let response = SearchDispatcher::search_response_with_aliases(
             "resume",
