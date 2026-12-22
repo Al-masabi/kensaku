@@ -308,6 +308,45 @@ Legend: ✅ **Port as-is** · 🔧 **Adapt** (how) · ⛔ **Impossible on Androi
      to the app's own picker plugin (the pattern used by other Tauri Android
      apps), so call sites stay unchanged.
 
+### Phone-test round 3 as-built (2026-12-22)
+
+The seven reported bugs were fixed as follows (no Phase 3 work in this round):
+
+1. **Launcher-mode relaunch freeze** — root cause: `open_window_on_start =
+   !is_setup || app_mode == "app"` and launcher mode relies on the tray /
+   Alt+Space to show the window, both `cfg(not(android))` — on Android the
+   window was never shown. Fix: `KensakuConfig::normalize_platform()` clamps
+   `app_mode` → `"app"` on Android at load **and** in both save paths (covers
+   saved/stale "launcher" configs; the emulator smoke seeds "launcher" and
+   asserts the clamp). The mode picker is hidden in Setup and Settings.
+2. **~5s white screen** — the mount effect fired `checkForUpdates()` (network)
+   before config loaded, and `run_doctor` (loads the semantic model) at mount.
+   Fix: no update check on Android and none until config loads; doctor deferred
+   2.5s past first paint; `index.html` shows an instant loading screen (removed
+   at React mount). Rust logs `boot: … at Nms` phase timings to the crash log
+   so the remaining webview cold start is measurable on the phone.
+3. **Settings unusable on phone** — single column (nav becomes a top strip),
+   safe-area padding, cheatsheet stacks under `md`.
+4. **Desktop-only items removed on Android** — window mode + keep-running card,
+   Alt+Space shortcut + start-at-login card, auto-update/auto-install toggles
+   and update check/apply UI hidden; `updater_supported()` = false; the
+   desktop updater can never run on Android (APK updates by sideloading).
+5. **"4 issues" pill** — it is the Doctor warn+fail count (see the Arabic
+   report for the enumerated checks).
+6. **Emulator test in android.yml** — `emulator` job (x86_64 APK, since arm64
+   cannot install on an x86_64 image): install → launch → assert focus →
+   seed a "launcher" config → relaunch → assert focus + clamp → open an Arabic
+   filename with spaces through the real opener → assert `KensakuOpen ok`.
+7. **File open broken** — `FileShareProvider` (read-only ContentProvider,
+   `/storage` + own data dir only) turns paths into `content://` URIs;
+   `FileOpener`/`StoragePlugin.openFile`/`showInFolder` send ACTION_VIEW +
+   `FLAG_GRANT_READ_URI_PERMISSION` with a MIME by extension (dirs via
+   `vnd.android.document/directory`); `ActivityNotFoundException` → the
+   frontend shows a translated "no app can open this file" message. Applied to
+   all file types and "show in folder"; the index-membership guard in
+   `open_file` is kept. `OpenProbeActivity` (debug builds only) lets the
+   emulator drive the real opener.
+
 ## 4. Build and CI (a phase is done only when this passes)
 
 New workflow `.github/workflows/android.yml`:
