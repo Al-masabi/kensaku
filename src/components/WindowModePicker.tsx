@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { Search } from "lucide-react";
+import { isAndroid } from "../lib/platform";
 
 /* Two picture cards for mode selection — Apple-style.
    The preview shows the window behaviour: a docked app with a taskbar for
@@ -126,11 +127,17 @@ function AppPreview({ compact }: { compact: boolean }) {
           compact ? "bottom-7 top-2.5 w-[84%]" : "bottom-8 top-3 w-[82%]"
         }`}
       >
-        {/* Title-bar with vivid traffic-light buttons */}
+        {/* Title-bar with vivid traffic-light buttons (desktop chrome —
+            hidden on Android per the Phase 2 notes; a native phone app has
+            no red/yellow/green window buttons). */}
         <span className="flex h-5 shrink-0 items-center gap-[5px] border-b border-line px-2.5">
-          <span className="h-[9px] w-[9px] rounded-full" style={{ background: "var(--traffic-close)" }} />
-          <span className="h-[9px] w-[9px] rounded-full" style={{ background: "var(--traffic-minimize)" }} />
-          <span className="h-[9px] w-[9px] rounded-full" style={{ background: "var(--traffic-zoom)" }} />
+          {!isAndroid() && (
+            <>
+              <span className="h-[9px] w-[9px] rounded-full" style={{ background: "var(--traffic-close)" }} />
+              <span className="h-[9px] w-[9px] rounded-full" style={{ background: "var(--traffic-minimize)" }} />
+              <span className="h-[9px] w-[9px] rounded-full" style={{ background: "var(--traffic-zoom)" }} />
+            </>
+          )}
           <span className="ml-auto h-1 w-8 rounded-full bg-line" />
         </span>
 

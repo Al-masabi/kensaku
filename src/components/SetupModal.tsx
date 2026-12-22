@@ -10,6 +10,7 @@ import { WindowModePicker } from "./WindowModePicker";
 import { Switch } from "./settings/kit";
 import type { IndexingStatus, KensakuConfig, OcrEngine, OcrStatus, ModelsStatus } from "../types";
 import { appendUniqueDirectories, validateDirectories } from "../lib/setupDirectories";
+import { isAndroid } from "../lib/platform";
 
 /* First run: three screens, one decision each.
    1 Welcome → 2 Pick folders → 3 Exclusions + start. */
@@ -439,7 +440,9 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
     };
   }, []);
 
-  const minimizeButton = (
+  /* Desktop window chrome: the minimize button is meaningless on Android
+     (Phase 2 notes — the phone UI must look native, no desktop controls). */
+  const minimizeButton = isAndroid() ? null : (
     <button
       type="button"
       title={t("minimize")}
@@ -938,14 +941,14 @@ function Shell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="absolute inset-0 z-50 flex bg-bg">
+    <div className="safe-top absolute inset-0 z-50 flex bg-bg">
       <aside data-tauri-drag-region className="relative z-10 hidden w-[40%] min-w-[300px] flex-col justify-between p-8 md:flex">
         <span className="text-[14px] font-semibold tracking-[-0.02em] text-fg">Kensaku</span>
         {brand}
         <span className="t-meta text-subtle">{mark}</span>
       </aside>
       <section className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <div className="surface m-2 flex min-h-0 flex-1 flex-col rounded-sheet px-7 pt-3 md:ml-0">
+        <div className="surface safe-bottom m-2 flex min-h-0 flex-1 flex-col rounded-sheet px-7 pt-3 md:ml-0">
           <div data-tauri-drag-region className="flex h-10 shrink-0 items-center justify-end gap-1">{trailing}</div>
           <div className="mx-auto flex min-h-0 w-full max-w-[460px] flex-1 flex-col">{children}</div>
         </div>
