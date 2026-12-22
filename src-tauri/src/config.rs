@@ -308,21 +308,12 @@ fn platform_config_dir() -> Option<PathBuf> {
     }
 }
 
-/// `$EXTERNAL_STORAGE/Android/data/com.gochi.kensaku/files`, created on
-/// demand (an app's own external dir needs no permission).
+/// `getExternalFilesDir(null)`, handed over by `MainActivity` before Rust
+/// starts. The app cannot create this directory itself: on a fresh install
+/// `Android/data/<package>` does not exist and only the system may add it.
 #[cfg(target_os = "android")]
 fn android_external_files_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("EXTERNAL_STORAGE")?;
-    let dir = PathBuf::from(base)
-        .join("Android")
-        .join("data")
-        .join("com.gochi.kensaku")
-        .join("files");
-    if dir.is_dir() || std::fs::create_dir_all(&dir).is_ok() {
-        Some(dir)
-    } else {
-        None
-    }
+    std::env::var_os("KENSAKU_ANDROID_FILES_DIR").map(PathBuf::from)
 }
 
 fn default_semantic_model() -> String {

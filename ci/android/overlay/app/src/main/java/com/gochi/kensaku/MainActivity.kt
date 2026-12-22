@@ -2,6 +2,7 @@ package com.gochi.kensaku
 
 import android.content.res.ColorStateList
 import android.os.Bundle
+import android.system.Os
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup
@@ -28,6 +29,10 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     Log.i("KensakuBoot", "activity created")
     AppTheme.apply(this)
+    // Only the system can create Android/data/<package> on a fresh install, and
+    // this call makes it do so. Must precede super.onCreate, which starts Rust.
+    // Read by `platform_config_dir` in config.rs.
+    Os.setenv("KENSAKU_ANDROID_FILES_DIR", (getExternalFilesDir(null) ?: filesDir).path, true)
     super.onCreate(savedInstanceState)
     setContentView(loadingView())
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
