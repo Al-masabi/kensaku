@@ -538,6 +538,23 @@ impl Default for KensakuConfig {
 }
 
 impl KensakuConfig {
+    /// Android is always one normal window — there is no tray or global
+    /// hotkey to summon a hidden one, so "launcher" mode froze the app on a
+    /// white screen at every relaunch (2026-12 phone test). The phone also
+    /// never installs desktop releases. Clamp whatever a config file says.
+    #[cfg(target_os = "android")]
+    pub(crate) fn normalize_platform(&mut self) {
+        if self.app_mode != "app" || self.auto_update || self.auto_install_updates {
+            self.app_mode = "app".to_string();
+            self.auto_update = false;
+            self.auto_install_updates = false;
+            let _ = self.save();
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn normalize_platform(&mut self) {}
+
     /// Resolves Kensaku's data/config directory.
     ///
     /// Precedence:
@@ -699,7 +716,14 @@ impl KensakuConfig {
         }
     }
 
+    /// Loads the config, clamped to what this platform can actually do.
     pub fn load() -> Self {
+        let mut cfg = Self::load_inner();
+        cfg.normalize_platform();
+        cfg
+    }
+
+    fn load_inner() -> Self {
         let path = Self::config_path();
         if !path.exists() {
             return Self::default();

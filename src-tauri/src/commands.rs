@@ -607,14 +607,16 @@ pub async fn open_file(
         let _ = &app;
         open::that(&path).map_err(|e| format!("Failed to open file: {}", e))
     }
-    // Android has no xdg-open; the opener plugin dispatches an ACTION_VIEW
-    // intent instead (same guard as the doctor "open-crash-log" action).
+    // Android has no xdg-open: open through our FileShareProvider
+    // (`content://` + ACTION_VIEW + read grant) so other apps can read the
+    // file. Stable error codes ("no-app", "missing") are translated by the
+    // frontend; anything else is a plain message.
     #[cfg(target_os = "android")]
     {
-        use tauri_plugin_opener::OpenerExt;
-        app.opener()
-            .open_path(path, None::<&str>)
-            .map_err(|e| format!("Failed to open file: {}", e))
+        crate::mob::open_file(&app, &path).map_err(|e| match e.as_str() {
+            "no-app" | "missing" => e,
+            other => format!("Could not open the file: {other}"),
+        })
     }
 }
 
@@ -635,10 +637,11 @@ pub async fn open_folder(path: String, app: AppHandle) -> Result<(), String> {
     }
     #[cfg(target_os = "android")]
     {
-        use tauri_plugin_opener::OpenerExt;
-        app.opener()
-            .open_path(target_dir.display().to_string(), None::<&str>)
-            .map_err(|e| format!("Failed to open folder: {}", e))
+        let _ = target_dir;
+        crate::mob::show_in_folder(&app, &path).map_err(|e| match e.as_str() {
+            "no-app" | "missing" => e,
+            other => format!("Could not open the folder: {other}"),
+        })
     }
 }
 
@@ -1238,10 +1241,11 @@ pub async fn get_config(state: State<'_, AppState>) -> Result<KensakuConfig, Str
 
 #[tauri::command]
 pub async fn save_config(
-    config: KensakuConfig,
+    mut config: KensakuConfig,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<(), String> {
+    config.normalize_platform();
     if let Some(daemon) = state.daemon.as_ref() {
         daemon.save_config(config.clone())?;
         *state.indexer.config.write() = config.clone();
@@ -1403,6 +1407,7 @@ pub async fn complete_setup(
     if let Some(auto_install) = auto_install_updates {
         config.auto_install_updates = auto_install;
     }
+    config.normalize_platform();
     config.is_setup_complete = true;
     config.first_scan_done = false;
     config.save()?;
@@ -1771,10 +1776,18 @@ pub async fn run_doctor_action(
             if !path.is_file() {
                 return Err("The log file no longer exists.".to_string());
             }
-            use tauri_plugin_opener::OpenerExt;
-            app.opener()
-                .open_path(path.display().to_string(), None::<&str>)
-                .map_err(|e| format!("Could not open the log: {e}"))?;
+            #[cfg(not(target_os = "android"))]
+            {
+                use tauri_plugin_opener::OpenerExt;
+                app.opener()
+                    .open_path(path.display().to_string(), None::<&str>)
+                    .map_err(|e| format!("Could not open the log: {e}"))?;
+            }
+            #[cfg(target_os = "android")]
+            {
+                crate::mob::open_file(&app, &path.display().to_string())
+                    .map_err(|e| format!("Could not open the log: {e}"))?;
+            }
             Ok("Opened the log.".to_string())
         }
         other => Err(format!("Unknown repair: {other}")),
@@ -2259,6 +2272,11 @@ pub async fn get_thumbnail_data(path: String) -> Result<String, String> {
 /// own update path, so the frontend asks before it lets a download start.
 #[tauri::command]
 pub fn updater_supported() -> bool {
+    // Android never installs desktop releases — an APK is updated by
+    // sideloading a new build, not by the in-app desktop updater.
+    if cfg!(target_os = "android") {
+        return false;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return true;
     };

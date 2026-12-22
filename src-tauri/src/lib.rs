@@ -311,6 +311,11 @@ fn maybe_apply_pending_reset() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Startup phase timings ("boot: … at Nms") so a slow launch can be read
+    // off the crash log instead of guessed at (2026-12 phone test: ~5s of
+    // white screen before first paint).
+    let boot = std::time::Instant::now();
+
     // Before any worker thread can create an allocator arena: the arena cap
     // only applies to arenas created afterwards.
     crate::util::memory::configure_allocator();
@@ -387,8 +392,12 @@ pub fn run() {
 
     let config = KensakuConfig::load();
     crashlog::info(&format!(
-        "config loaded: setup_complete={} app_mode={} ocr_enabled={} engine={}",
-        config.is_setup_complete, config.app_mode, config.ocr_enabled, config.ocr_engine
+        "config loaded: setup_complete={} app_mode={} ocr_enabled={} engine={} (boot {}ms)",
+        config.is_setup_complete,
+        config.app_mode,
+        config.ocr_enabled,
+        config.ocr_engine,
+        boot.elapsed().as_millis()
     ));
     indexer::extract::set_ocr_enabled(config.ocr_enabled);
     indexer::extract::image::set_ocr_max_image_bytes(config.ocr_max_image_bytes);
@@ -446,6 +455,10 @@ pub fn run() {
         }
         (manager, None)
     };
+    crashlog::info(&format!(
+        "boot: indexer ready at {}ms",
+        boot.elapsed().as_millis()
+    ));
 
     // When the PP-OCR pack finishes downloading, OCR every image that was
     // indexed without it. In daemon mode the daemon owns the index: re-sending
@@ -696,6 +709,10 @@ pub fn run() {
                     main_window::apply_mode(&window, &config.app_mode);
                 }
                 main_window::show(app.handle());
+                crashlog::info(&format!(
+                    "boot: window shown at {}ms",
+                    boot.elapsed().as_millis()
+                ));
             }
 
             // A dev session may have registered the debug binary for

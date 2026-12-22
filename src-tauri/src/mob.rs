@@ -103,6 +103,25 @@ pub fn pick_folder(
         .ok_or_else(|| "folder picker returned no path".to_string())
 }
 
+/// Opens a file through the Android intent system via our FileShareProvider
+/// (`content://` + ACTION_VIEW + read grant). Error codes: "no-app" (no
+/// viewer installed) or "missing".
+#[cfg(target_os = "android")]
+pub fn open_file(app: &tauri::AppHandle, path: &str) -> Result<(), String> {
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(app);
+    mob.call_with("openFile", serde_json::json!({ "path": path }))
+        .map(|_| ())
+}
+
+/// Reveals a path in the system file browser. Same error codes as
+/// [`open_file`].
+#[cfg(target_os = "android")]
+pub fn show_in_folder(app: &tauri::AppHandle, path: &str) -> Result<(), String> {
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(app);
+    mob.call_with("showInFolder", serde_json::json!({ "path": path }))
+        .map(|_| ())
+}
+
 /// Initializes the plugin. On Android this instantiates the Kotlin class;
 /// on desktop it registers nothing.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
