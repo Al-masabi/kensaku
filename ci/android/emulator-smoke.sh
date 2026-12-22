@@ -300,6 +300,12 @@ adb logcat -c
 tap_result || fail "cannot find the result to tap"
 wait_log 'KensakuOpen.*error=no-app' 15 || fail "expected no-app, got: $(adb logcat -d -s KensakuOpen | tail -n 3)"
 wait_text 'No app on this device can open this file' 10 || fail "no message shown to the user"
+GONE=""
+for _ in $(seq 10); do
+  sleep 1
+  screen_text | grep -q 'No app on this device' || { GONE=1; break; }
+done
+[ -n "$GONE" ] || fail "the message does not go away"
 
 STEP="tap with a viewer"
 bash "$(dirname "$0")/test-viewer/build.sh" "$TMP/viewer.apk" || fail "test viewer does not build"

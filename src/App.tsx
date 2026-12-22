@@ -641,6 +641,23 @@ function App() {
   // hide: an app-mode window must never be mistaken for a launcher.
   const hideAfterOpen = config ? config.app_mode !== "app" : false;
 
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const flash = useCallback((msg: string, duration = 1600) => {
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), duration);
+  }, []);
+
+  /* The expected failures pass by themselves and leave the results in place;
+     anything else is shown in full until dismissed. */
+  const showOpenError = useCallback((err: unknown) => {
+    const code = String(err);
+    if (code === "no-app") flash(te("openNoApp"), 6000);
+    else if (code === "missing") flash(te("openMissing"), 6000);
+    else setCommandOutput(code);
+  }, [flash, te]);
+
   const handleOpenFile = useCallback(async (path: string) => {
     if (query.trim()) recordQuery(query);
     try {
@@ -648,10 +665,9 @@ function App() {
       if (hideAfterOpen) await invoke("hide_window");
     } catch (err) {
       console.error("Open file error:", err);
-      const code = String(err);
-      setCommandOutput(code === "no-app" ? te("openNoApp") : code === "missing" ? te("openMissing") : code);
+      showOpenError(err);
     }
-  }, [hideAfterOpen, query, recordQuery, te]);
+  }, [hideAfterOpen, query, recordQuery, showOpenError]);
 
   const handleOpenFolder = useCallback(async (path: string) => {
     if (query.trim()) recordQuery(query);
@@ -660,10 +676,9 @@ function App() {
       if (hideAfterOpen) await invoke("hide_window");
     } catch (err) {
       console.error("Open folder error:", err);
-      const code = String(err);
-      setCommandOutput(code === "no-app" ? te("openNoApp") : code === "missing" ? te("openMissing") : code);
+      showOpenError(err);
     }
-  }, [hideAfterOpen, query, recordQuery, te]);
+  }, [hideAfterOpen, query, recordQuery, showOpenError]);
 
   const handleRunCommand = useCallback(async (cmdStr: string) => {
     try {
@@ -731,14 +746,6 @@ function App() {
   const openSettings = useCallback((section?: string) => {
     setSettingsSection(section);
     setShowSettings(true);
-  }, []);
-
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<number | undefined>(undefined);
-  const flash = useCallback((msg: string, duration = 1600) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), duration);
   }, []);
 
   /* The updater owns the update lifecycle; the status bar only renders it. */
@@ -1646,8 +1653,8 @@ function App() {
              </div>
 
               {toast && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-12 z-[90] flex justify-center">
-                  <span className="elevated overlay-in !rounded-full px-4 py-2 text-[13px] font-medium text-fg">{toast}</span>
+                <div role="status" className="pointer-events-none absolute inset-x-0 bottom-12 z-[90] flex justify-center px-4">
+                  <span className="elevated text-center overlay-in !rounded-full px-4 py-2 text-[13px] font-medium text-fg">{toast}</span>
                 </div>
               )}
 
