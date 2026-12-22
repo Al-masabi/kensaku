@@ -19,7 +19,7 @@
     },
     "folders": {
       "title": "Folders",
-      "description": "Directories watched and indexed on this machine."
+      "description": "Directories watched and indexed on this device."
     },
     "exclusions": {
       "title": "Exclusions",
@@ -31,7 +31,7 @@
     },
     "ai": {
       "title": "Smart search",
-      "description": "Understands meaning, not just words. Runs on this computer."
+      "description": "Understands meaning, not just words. Runs on this device."
     },
     "beta": {
       "title": "Beta",
@@ -125,6 +125,7 @@
     "results": "Results",
     "showThumbnails": "Show thumbnails",
     "showThumbnailsDescription": "Previews for images and PDFs (first page). PDFs need poppler, e.g. brew install poppler. Without it, PDFs show their file icon. Turn off to skip previews.",
+    "showThumbnailsDescriptionMobile": "Previews for images. PDFs show their file icon. Turn off to skip previews.",
     "layout": "Result layout",
     "layoutDescription": "Grid shows image cards. List shows one file per row, with size and age.",
     "layoutAria": "Result layout",
@@ -236,7 +237,7 @@
     "tipSort": "and saved searches keep your best queries one click away.",
     "tipPin": "important files so they stay on the home screen.",
     "tipOcr": "reads text inside images and screenshots.",
-    "staysLocal": "Everything stays on your computer. Nothing is sent anywhere.",
+    "staysLocal": "Everything stays on your device. Nothing is sent anywhere.",
     "thesis": "Design thesis",
     "thesisQuote": "“A warm, local, read-only index of your machine that answers in under 15 ms — for you, and for every agent you use.”",
     "setup": "Setup",
@@ -342,7 +343,7 @@
     "copyReport": "Copy report",
     "runChecks": "Run checks",
     "idleTitle": "Nothing has been checked yet",
-    "idleDescription": "A pass over the full-text index, the file watcher, the metadata database and the model files. Everything runs on your machine — nothing is sent anywhere.",
+    "idleDescription": "A pass over the full-text index, the file watcher, the metadata database and the model files. Everything runs on your device — nothing is sent anywhere.",
     "running": "Running",
     "unavailableTitle": "Doctor unavailable — backend not connected",
     "unavailableDescription": "The run_doctor command did not answer. It should appear once the backend lands; the checks stay local and read-only.",

@@ -20,6 +20,7 @@
     "title": "You're ready to search.",
     "pressShortcut": "Press <kbd>{{shortcut}}</kbd> anywhere to open Kensaku.",
     "openFromTaskbar": "Find Kensaku in your taskbar or Dock anytime.",
+    "openFromAppsMobile": "Open Kensaku from your app list anytime.",
     "closingNote": "Esc or clicking outside hides the window — Kensaku keeps running in the tray.",
     "quitNote": "Closing the window quits Kensaku. Your index is saved, next launch is instant.",
     "files": "Files",
@@ -112,7 +113,7 @@
   "footer": {
     "folders_one": "{{count}} folder",
     "folders_other": "{{count}} folders",
-    "staysLocal": "Everything stays on this computer.",
+    "staysLocal": "Everything stays on this device.",
     "skipOcr": "Skip OCR",
     "skipOcrHint": "OCR isn't ready — you can continue without it and set it up later in Settings.",
     "back": "Back",

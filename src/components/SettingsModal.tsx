@@ -651,30 +651,32 @@ function FoldersSection({
           </div>
         ))}
 
-        {/* Drop zone */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            e.currentTarget.classList.add("border-accent", "text-fg");
-          }}
-          onDragLeave={(e) => {
-            e.currentTarget.classList.remove("border-accent", "text-fg");
-          }}
-          onDrop={async (e) => {
-            e.preventDefault();
-            e.currentTarget.classList.remove("border-accent", "text-fg");
-            const paths: string[] = [];
-            for (const item of Array.from(e.dataTransfer.files)) {
-              const p = (item as File & { path?: string }).path;
-              if (p) paths.push(p);
-            }
-            if (paths.length === 0 && input.trim()) paths.push(input.trim());
-            addDropped(paths);
-          }}
-          className="mx-4 my-2.5 flex h-16 items-center justify-center rounded-control border border-dashed border-line text-[11px] text-subtle transition-colors duration-150"
-        >
-          {t("folders.drop")}
-        </div>
+        {/* Drop zone: there is nothing to drag from on a phone. */}
+        {!isAndroid() && (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.currentTarget.classList.add("border-accent", "text-fg");
+            }}
+            onDragLeave={(e) => {
+              e.currentTarget.classList.remove("border-accent", "text-fg");
+            }}
+            onDrop={async (e) => {
+              e.preventDefault();
+              e.currentTarget.classList.remove("border-accent", "text-fg");
+              const paths: string[] = [];
+              for (const item of Array.from(e.dataTransfer.files)) {
+                const p = (item as File & { path?: string }).path;
+                if (p) paths.push(p);
+              }
+              if (paths.length === 0 && input.trim()) paths.push(input.trim());
+              addDropped(paths);
+            }}
+            className="mx-4 my-2.5 flex h-16 items-center justify-center rounded-control border border-dashed border-line text-[11px] text-subtle transition-colors duration-150"
+          >
+            {t("folders.drop")}
+          </div>
+        )}
 
         <div className="flex gap-1.5 border-t border-line p-3">
           <input
@@ -868,7 +870,7 @@ function SearchSection({
       <Card title={t("search.results")}>
         <Field
           label={t("search.showThumbnails")}
-          description={t("search.showThumbnailsDescription")}
+          description={t(isAndroid() ? "search.showThumbnailsDescriptionMobile" : "search.showThumbnailsDescription")}
         >
           <Switch
             checked={config.show_thumbnails ?? true}

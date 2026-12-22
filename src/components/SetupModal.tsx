@@ -500,7 +500,9 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
           <div className="space-y-3">
             <h1 className="t-title rise-in text-fg">{t("done.title")}</h1>
             <p className="t-lead rise-in max-w-sm text-muted" style={{ ["--stagger-delay" as string]: "60ms" }}>
-              {appMode === "app" ? (
+              {isAndroid() ? (
+                t("done.openFromAppsMobile")
+              ) : appMode === "app" ? (
                 t("done.openFromTaskbar")
               ) : (
                 <Trans
@@ -511,9 +513,11 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
                 />
               )}
             </p>
-            <p className="rise-in max-w-sm text-[12px] leading-[18px] text-blue" style={{ ["--stagger-delay" as string]: "90ms" }}>
-              {appMode === "app" ? t("done.quitNote") : t("done.closingNote")}
-            </p>
+            {!isAndroid() && (
+              <p className="rise-in max-w-sm text-[12px] leading-[18px] text-blue" style={{ ["--stagger-delay" as string]: "90ms" }}>
+                {appMode === "app" ? t("done.quitNote") : t("done.closingNote")}
+              </p>
+            )}
           </div>
           <dl className="rise-in grid grid-cols-2 gap-8" style={{ ["--stagger-delay" as string]: "120ms" }}>
             <Stat value={files} label={t("done.files")} />

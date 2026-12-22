@@ -19,7 +19,7 @@
     },
     "folders": {
       "title": "文件夹",
-      "description": "此计算机上监视并建立索引的目录。"
+      "description": "此设备上监视并建立索引的目录。"
     },
     "exclusions": {
       "title": "排除项",
@@ -125,6 +125,7 @@
     "results": "结果",
     "showThumbnails": "显示缩略图",
     "showThumbnailsDescription": "为图片和 PDF 显示预览（PDF 取第一页）。PDF 需要 poppler，例如 brew install poppler。没有它时 PDF 显示文件图标。关闭可跳过预览。",
+    "showThumbnailsDescriptionMobile": "为图片显示预览。PDF 显示文件图标。关闭可跳过预览。",
     "layout": "结果布局",
     "layoutDescription": "网格显示图片卡片。列表每行显示一个文件，并附大小和修改时间。",
     "layoutAria": "结果布局",
@@ -236,7 +237,7 @@
     "tipSort": "和已保存的搜索让最佳查询触手可及。",
     "tipPin": "重要文件，让它们留在主页。",
     "tipOcr": "读取图片和截图中的文字。",
-    "staysLocal": "所有内容都留在你的电脑上，不会发送到任何地方。",
+    "staysLocal": "所有内容都留在你的设备上，不会发送到任何地方。",
     "thesis": "设计理念",
     "thesisQuote": "“一个温暖、本地、只读的机器索引，在 15 毫秒内给出答案——为你，也为你使用的每个智能体。”",
     "setup": "设置向导",
@@ -342,7 +343,7 @@
     "copyReport": "复制报告",
     "runChecks": "运行检查",
     "idleTitle": "尚未进行检查",
-    "idleDescription": "检查全文索引、文件监视器、元数据数据库和模型文件。一切都在你的机器上运行——不会发送到任何地方。",
+    "idleDescription": "检查全文索引、文件监视器、元数据数据库和模型文件。一切都在你的设备上运行——不会发送到任何地方。",
     "running": "正在运行",
     "unavailableTitle": "诊断不可用——后端未连接",
     "unavailableDescription": "run_doctor 命令未响应。后端就绪后应会出现；检查始终在本地只读运行。",
