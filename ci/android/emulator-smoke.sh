@@ -263,7 +263,28 @@ PID="$(adb shell pidof $PKG)"
 sleep 3
 adb shell 'kill -9 $(pidof com.google.android.gms.persistent)' || echo "::warning::Play services is not running"
 sleep 3
-[ "$(adb shell pidof $PKG)" = "$PID" ] || fail "the app was killed together with Play services"
+FAILED=""
+if [ "$(adb shell pidof $PKG)" != "$PID" ]; then
+  # Name the code that uses the provider, then go on: the run still fails, but
+  # the later steps get their turn.
+  FAILED="the app was killed together with Play services"
+  sleep 5
+  adb shell am force-stop $PKG
+  adb shell am trace-ipc start
+  launch >/dev/null
+  sleep 8
+  adb shell am trace-ipc stop --dump-file /data/local/tmp/ipc.txt >/dev/null
+  report error "$FAILED" "$(adb shell dumpsys activity exit-info $PKG | grep -E 'reason=12|DEPENDENCY' | head -n 2 | cut -c1-300)
+--- who asked
+$(adb shell cat /data/local/tmp/ipc.txt | python3 -c '
+import re, sys
+for block in re.split(r"\n\s*\n|(?=Count: )", sys.stdin.read()):
+    if re.search(r"font|emoji", block, re.I):
+        print(block.strip()[:1600]); print("..")
+')
+--- log
+$(adb logcat -d | grep -iE 'font|emoji' | grep -v s_gl | tail -n 12 | cut -c1-200)"
+fi
 
 # --- 4. Back, then launch into the live process ----------------------------
 STEP="back then relaunch"
@@ -329,6 +350,7 @@ done
 echo "$FOCUS" | grep -q documentsui || fail "the Files app did not open: $FOCUS"
 wait_text 'notes.txt|resume' 15 || fail "the Files app does not show the folder"
 
+[ -z "$FAILED" ] || { STEP="Play services restart"; fail "$FAILED"; }
 report notice "Smoke passed" "$OPENED"
 
 # Informational: which health checks warn on a healthy install.
