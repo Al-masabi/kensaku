@@ -20,6 +20,11 @@ see `fonts/OFL.txt`):
 `run_spike.py` reports per fixture:
 
 - CER (raw and normalized: أإآ→ا, ة→ه, ى→ي, diacritics/tatweel stripped)
+- **merged-line rec**: det fragments are merged into y-band line strips and
+  re-recognised with a sliding window (chunks ≤ 6.5× the strip height, 25%
+  overlap, boundaries snapped to whitespace) — the recipe the app can
+  implement (plan row 39). Also measured: fragment joins and the forced-dict
+  vs ONNX-embedded charset variants.
 - whether recogniser output is **logical order** or **reversed (visual order)**
 - multi-line ordering and digit-run handling
 

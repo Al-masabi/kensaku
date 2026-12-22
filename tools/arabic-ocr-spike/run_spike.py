@@ -233,7 +233,9 @@ def main() -> int:
         img = np.asarray(Image.open(img_path).convert("RGB"))
 
         try:
-            raw = engine_dict(str(img_path))
+            # use_det/use_cls flags persist on the engine (RapidOCR update_params
+            # writes self.use_det) — always set them explicitly.
+            raw = engine_dict(str(img_path), use_det=True, use_cls=False)
         except Exception as e:
             print(f"FATAL: inference failed on {name}: {e}")
             return 1
@@ -241,11 +243,18 @@ def main() -> int:
         items = extract(raw)
         bands = group_lines(items)
 
-        # --- merged-line rec (the app-side fix): crop each y-band strip and
-        # recognise it as a single line with both charset variants.
+        # --- merged-line rec (the app-side recipe, plan row 39): y-band strips
+        # are recognised as single lines. Long strips exceed the rec model's
+        # training width, so use a sliding window (chunk width <= 6.5x height,
+        # 25% overlap, boundaries snapped to whitespace columns) and join.
+        # NOTE: RapidOCR's use_det/use_cls flags persist on the engine, so
+        # full-pipeline calls always pass use_det=True explicitly and rec-only
+        # calls use_det=False.
         merged_dict_lines, merged_plain_lines, band_info = [], [], []
         pad = 8
         for band in bands:
+            if any(b[0] is None for b in band["items"]):
+                continue  # rec-only residue without boxes; skip
             xs0 = min(bbox_of(b[0])[0] for b in band["items"]) - pad
             ys0 = min(bbox_of(b[0])[1] for b in band["items"]) - pad
             xs1 = max(bbox_of(b[0])[2] for b in band["items"]) + pad
@@ -254,10 +263,43 @@ def main() -> int:
             crop = img[max(0, int(ys0)): min(h, int(ys1)), max(0, int(xs0)): min(w, int(xs1))]
             if crop.size == 0:
                 continue
-            t_dict = (extract(engine_dict(crop, use_det=False, use_cls=False) or []) or [("", )])[0]
-            t_plain = (extract(engine_plain(crop, use_det=False, use_cls=False) or []) or [("", )])[0]
-            t_dict = t_dict[1] if len(t_dict) > 1 else ""
-            t_plain = t_plain[1] if len(t_plain) > 1 else ""
+
+            def rec_strip(strip, engine):
+                ch = strip.shape[0]
+                max_w = max(1, int(6.5 * ch))
+                if strip.shape[1] <= max_w:
+                    out = extract(engine(strip, use_det=False, use_cls=False) or [])
+                    return out[0][1] if out else ""
+                overlap = max_w // 4
+                step = max_w - overlap
+                starts = list(range(0, strip.shape[1] - overlap, step))
+                if starts[-1] + max_w < strip.shape[1]:
+                    starts.append(strip.shape[1] - max_w)
+                gray = strip.min(axis=2)
+                empty_cols = {c for c in range(strip.shape[1]) if (gray[:, c] > 200).all()}
+                parts = []  # (text, space_before)
+                for i, x0 in enumerate(starts):
+                    if i > 0:
+                        pref = x0 + overlap // 2
+                        cand = [c for c in empty_cols if x0 <= c <= x0 + overlap]
+                        bx = min(cand, key=lambda c: abs(c - pref)) if cand else x0
+                        if bx <= starts[i - 1]:
+                            continue
+                        x0 = bx
+                    x1 = min(strip.shape[1], x0 + max_w)
+                    out = extract(engine(strip[:, x0:x1], use_det=False, use_cls=False) or [])
+                    txt = out[0][1] if out else ""
+                    if txt:
+                        parts.append((txt, i > 0 and (not cand or bx in empty_cols)))
+                text = ""
+                for txt, sp in parts:
+                    if text and sp and not text.endswith(" "):
+                        text += " "
+                    text += txt
+                return text.strip()
+
+            t_dict = rec_strip(crop, engine_dict)
+            t_plain = rec_strip(crop, engine_plain)
             vis_words = [b[1] for b in sorted(band["items"], key=lambda b: bbox_of(b[0])[0])]
             merged_dict_lines.append(t_dict)
             merged_plain_lines.append(t_plain)
