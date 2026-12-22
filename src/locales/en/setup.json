@@ -110,7 +110,8 @@
     "folders_one": "{{count}} folder",
     "folders_other": "{{count}} folders",
     "staysLocal": "Everything stays on this computer.",
-    "downloadToContinue": "Download {{engine}} to continue.",
+    "skipOcr": "Skip OCR",
+    "skipOcrHint": "OCR isn't ready — you can continue without it and set it up later in Settings.",
     "back": "Back",
     "continue": "Continue",
     "startIndexing": "Start indexing"

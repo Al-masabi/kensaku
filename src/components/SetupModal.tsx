@@ -58,6 +58,14 @@ function pickEngine(status: OcrStatus): OcrEngine {
   return "tesseract";
 }
 
+/* Preselects the engine for this platform. Tesseract cannot exist on
+   Android (no native binary ships with the APK), so a phone always lands
+   on a pack engine. */
+function chooseEngine(status: OcrStatus | null): OcrEngine {
+  const picked = status ? pickEngine(status) : "tesseract";
+  return isAndroid() && picked === "tesseract" ? "accurate" : picked;
+}
+
 export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void }) {
   const { t } = useTranslation("setup");
   const [step, setStep] = useState<0 | 1 | 2>(0);
@@ -398,7 +406,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
         shortcut: shortcut,
         // Keep the backend's engine choice when the user did not touch the
         // radios (e.g. status never loaded) instead of resetting to a name.
-        ocrEngine: selectedOcrEngine ?? (ocrStatus ? pickEngine(ocrStatus) : "tesseract"),
+        ocrEngine: selectedOcrEngine ?? chooseEngine(ocrStatus),
         appMode,
         autoInstallUpdates,
       });
@@ -595,7 +603,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
     );
   }
 
-  const effectiveOcrEngine = selectedOcrEngine ?? (ocrStatus ? pickEngine(ocrStatus) : "tesseract");
+  const effectiveOcrEngine = selectedOcrEngine ?? chooseEngine(ocrStatus);
   const ocrReady = (() => {
     if (effectiveOcrEngine === "tesseract") return Boolean(ocrStatus?.available);
     if (effectiveOcrEngine === "accurate")
@@ -718,6 +726,9 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
           </div>
 
           <div className="flex flex-col gap-2">
+            {/* Tesseract ships no Android binary — hiding the card there is
+                honest (see ANDROID_PLAN.md engine rows). */}
+            {!isAndroid() && (
             <EngineOption
               selected={selectedOcrEngine === "tesseract"}
               onSelect={() => setSelectedOcrEngine("tesseract")}
@@ -739,6 +750,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
                 }
               }}
             />
+            )}
             <EngineOption
               selected={selectedOcrEngine === "accurate"}
               onSelect={() => setSelectedOcrEngine("accurate")}
@@ -897,14 +909,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
             ? t("footer.folders", { count: selectedDirs.length })
             : ocrReady
               ? t("footer.staysLocal")
-              : t("footer.downloadToContinue", {
-                  engine:
-                    effectiveOcrEngine === "indra"
-                      ? "Indra OCR"
-                      : effectiveOcrEngine === "accurate"
-                        ? "PP-OCRv6"
-                        : "Tesseract",
-                })}
+              : t("footer.skipOcrHint")}
         </p>
         <div className="flex items-center gap-2">
           {step > 0 && (
@@ -921,10 +926,13 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
             <button
               type="button"
               onClick={() => setStep(2)}
-              disabled={selectedDirs.length === 0 || !ocrReady}
+              disabled={selectedDirs.length === 0}
               className="btn btn-primary h-10 px-5"
             >
-              {t("footer.continue")} <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
+              {/* A failed download must never block setup: without a ready
+                  engine the button becomes an explicit "skip OCR". */}
+              {ocrReady ? t("footer.continue") : t("footer.skipOcr")}{" "}
+              <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
             </button>
           )}
           {step === 2 && (

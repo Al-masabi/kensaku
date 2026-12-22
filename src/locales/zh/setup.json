@@ -110,7 +110,8 @@
     "folders_one": "{{count}} 个文件夹",
     "folders_other": "{{count}} 个文件夹",
     "staysLocal": "所有内容都留在本机。",
-    "downloadToContinue": "下载 {{engine}} 以继续。",
+    "skipOcr": "跳过 OCR",
+    "skipOcrHint": "OCR 尚未就绪——您可以先继续，稍后在设置中配置。",
     "back": "返回",
     "continue": "继续",
     "startIndexing": "开始索引"

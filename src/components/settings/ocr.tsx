@@ -11,6 +11,7 @@ import {
 import { KensakuConfig, ModelsStatus, OcrEngine, OcrStatus } from "../../types";
 import { openGitHubBugReport } from "../../lib/githubIssue";
 import { formatBytes } from "../../lib/format";
+import { isAndroid } from "../../lib/platform";
 import { Switch } from "./kit";
 
 /* OCR row — state-aware. Calls `get_ocr_status` on mount; every outcome
@@ -95,7 +96,18 @@ export function OcrField({
   const [copied, setCopied] = useState<string | null>(null);
   const platform = pickPlatform();
 
-  const engine: OcrEngine = config.ocr_engine ?? "tesseract";
+  /* Tesseract cannot exist on Android (no native binary), so the engine
+     clamps to a pack engine there and any stale "tesseract" config is
+     normalized once. */
+  const engine: OcrEngine = (() => {
+    const chosen = config.ocr_engine ?? "tesseract";
+    return isAndroid() && chosen === "tesseract" ? "accurate" : chosen;
+  })();
+  useEffect(() => {
+    if (isAndroid() && config.ocr_engine === "tesseract") {
+      setConfig((c) => (c ? { ...c, ocr_engine: "accurate" } : c));
+    }
+  }, [config.ocr_engine, setConfig]);
   const packInfo = engine === "tesseract" ? null : PACKS[engine];
 
   const check = useCallback(async () => {
@@ -265,7 +277,9 @@ export function OcrField({
           }
           className="h-8 rounded-control border border-line bg-[var(--panel)] px-2 text-[11px] text-fg"
         >
-          <option value="tesseract">{t("ocr.tesseractOption")}</option>
+          {!isAndroid() && (
+            <option value="tesseract">{t("ocr.tesseractOption")}</option>
+          )}
           <option value="accurate" disabled={!status?.accurate_compiled}>
             {t("ocr.ppocrOption")}
           </option>
