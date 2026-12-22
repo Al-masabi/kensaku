@@ -3,8 +3,10 @@
 //! Registers the app's Kotlin plugin `com.gochi.kensaku.mob.StoragePlugin`
 //! (shipped via `ci/android/overlay`) as a Tauri plugin and exposes blocking
 //! calls to it: storage-access status, the system grant screen, and a
-//! real-path folder picker. The picker maps SAF tree URIs through
-//! DocumentsContract to filesystem paths and rejects everything else — the
+//! real-path folder picker (a File-based activity where shared storage is
+//! readable — the SAF tree picker hides the storage root and Download — with
+//! an ACTION_OPEN_DOCUMENT_TREE fallback). Tree URIs are mapped through
+//! DocumentsContract to filesystem paths and rejected when unmappable — the
 //! Rust walker only ever sees real paths (never `content://`).
 //!
 //! On desktop this plugin is a no-op: the desktop build has direct
@@ -58,7 +60,17 @@ pub struct Mob<R: Runtime>(tauri::plugin::PluginHandle<R>);
 #[cfg(target_os = "android")]
 impl<R: Runtime> Mob<R> {
     fn call(&self, method: &str) -> Result<serde_json::Value, String> {
-        let result = self.0.run_mobile_plugin::<serde_json::Value>(method, ());
+        self.call_with(method, serde_json::Value::Null)
+    }
+
+    fn call_with(
+        &self,
+        method: &str,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let handle = &self.0;
+        let result = handle
+            .run_mobile_plugin::<serde_json::Value>(method, payload);
         result.map_err(|e| e.to_string())
     }
 }
@@ -75,11 +87,16 @@ pub fn request_storage(app: &tauri::AppHandle) -> Result<serde_json::Value, Stri
     mob.call("requestStorage")
 }
 
-/// Opens the real-path folder picker and returns the picked path.
+/// Opens the real-path folder picker and returns the picked path. `labels`
+/// optionally carries UI strings for the picker screen.
 #[cfg(target_os = "android")]
-pub fn pick_folder(app: &tauri::AppHandle) -> Result<String, String> {
+pub fn pick_folder(
+    app: &tauri::AppHandle,
+    labels: Option<serde_json::Value>,
+) -> Result<String, String> {
     let mob = tauri::Manager::state::<Mob<tauri::Wry>>(app);
-    let value = mob.call("pickFolder")?;
+    let payload = labels.unwrap_or_else(|| serde_json::json!({}));
+    let value = mob.call_with("pickFolder", payload)?;
     value
         .get("path")
         .and_then(|v| v.as_str())

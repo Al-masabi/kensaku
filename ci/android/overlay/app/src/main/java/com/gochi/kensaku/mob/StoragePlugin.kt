@@ -6,10 +6,12 @@
 //   2. requestStorage — opens the system screen where the user grants it
 //      (the sideload "All files access" toggle on API 30+; app details below)
 //      and resolves with the fresh status on return.
-//   3. pickFolder    — real-path folder picker. ACTION_OPEN_DOCUMENT_TREE
-//      returns a content:// tree URI; it is mapped back to a filesystem path
-//      through DocumentsContract and REJECTED when unmappable — the Rust
-//      walker must never see content:// URIs.
+//   3. pickFolder    — real-path folder picker. Primary flow: the app's own
+//      FolderPickerActivity (java.io.File listing — the storage root and
+//      Download are selectable); fallback ACTION_OPEN_DOCUMENT_TREE, whose
+//      content:// tree URI is mapped back to a filesystem path through
+//      DocumentsContract and REJECTED when unmappable — the Rust walker
+//      must never see content:// URIs.
 
 package com.gochi.kensaku.mob
 
@@ -99,17 +101,34 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
 
   /**
    * Real-path folder picker (the tauri-plugin-dialog folder picker does not
-   * work on Android — see ANDROID_PLAN.md §3 "Phase 2 notes").
+   * work on Android — see ANDROID_PLAN.md §3 "Phase 2 notes"). Primary flow
+   * is the app's File-based FolderPickerActivity: unlike the SAF tree picker
+   * it can select the shared-storage ROOT and Download. When shared storage
+   * is not readable yet, falls back to ACTION_OPEN_DOCUMENT_TREE; its tree
+   * URI is mapped back to a filesystem path and REJECTED when unmappable —
+   * the Rust walker must never see content:// URIs.
    */
   @Command
   fun pickFolder(invoke: Invoke) {
     try {
-      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-      intent.addFlags(
-        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-          Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-      )
-      startActivityForResult(invoke, intent, "folderPickerResult")
+      val args = invoke.getArgs()
+      val labels = args.optJSONObject("labels")
+      val root = Environment.getExternalStorageDirectory()
+      if (root.isDirectory && root.canRead()) {
+        val intent = Intent(activity, FolderPickerActivity::class.java)
+        intent.putExtra("startPath", root.absolutePath)
+        intent.putExtra("title", labels?.optString("title", "Select folder"))
+        intent.putExtra("useButton", labels?.optString("useButton", "Use this folder"))
+        intent.putExtra("cancelButton", labels?.optString("cancelButton", "Cancel"))
+        startActivityForResult(invoke, intent, "folderPickerResult")
+      } else {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        intent.addFlags(
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        )
+        startActivityForResult(invoke, intent, "folderPickerResult")
+      }
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "pickFolder failed")
     }
@@ -121,7 +140,21 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("cancelled")
       return
     }
-    val uri: Uri? = result.data?.data
+    val data = result.data
+    // Primary flow: the File-based picker returns a real path directly.
+    val pickedPath = data?.getStringExtra("path")
+    if (pickedPath != null) {
+      val file = File(pickedPath)
+      if (!file.isDirectory) {
+        invoke.reject("Picked path is not a directory: $pickedPath")
+        return
+      }
+      val res = JSObject()
+      res.put("path", file.absolutePath)
+      invoke.resolve(res)
+      return
+    }
+    val uri: Uri? = data?.data
     if (uri == null) {
       invoke.reject("cancelled")
       return

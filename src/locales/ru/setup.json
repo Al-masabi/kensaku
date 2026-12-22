@@ -63,6 +63,9 @@
     "pathPlaceholder": "Или введите путь — ~ работает, запятые разделяют несколько",
     "addFolder": "Добавить папку",
     "pickerUnavailable": "Выбор папки здесь недоступен — введите путь ниже. ({{error}})",
+    "pickerTitle": "Выбрать папку",
+    "pickerUse": "Использовать эту папку",
+    "pickerCancel": "Отмена",
     "folderNotFound": "Папка не найдена: {{path}}",
     "notDirectory": "Это не папка: {{path}}",
     "validationFailed": "Не удалось проверить папку: {{path}}"

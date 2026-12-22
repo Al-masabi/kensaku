@@ -99,6 +99,16 @@ if (!manifest.includes("android:requestLegacyExternalStorage")) {
   );
   console.log("[android-prepare] enabled requestLegacyExternalStorage (API 29)");
 }
+// Register the app's File-based folder picker (StoragePlugin launches it;
+// the SAF tree picker hides the storage root and Download — phone-test bug 4).
+if (!manifest.includes("com.gochi.kensaku.mob.FolderPickerActivity")) {
+  const activity =
+    '    <activity android:name="com.gochi.kensaku.mob.FolderPickerActivity"' +
+    ' android:exported="false"' +
+    ' android:configChanges="orientation|screenSize|keyboardHidden" />';
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${activity}`);
+  console.log("[android-prepare] registered FolderPickerActivity");
+}
 writeFileSync(manifestPath, manifest);
 
 mkdirSync(join(genAndroid, "keystore"), { recursive: true });

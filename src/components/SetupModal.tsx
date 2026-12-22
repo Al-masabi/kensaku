@@ -326,7 +326,13 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
     let picked: string | string[] | null;
     if (isAndroid()) {
       try {
-        picked = await invoke<string>("pick_folder_native");
+        picked = await invoke<string>("pick_folder_native", {
+          labels: {
+            title: t("folders.pickerTitle"),
+            useButton: t("folders.pickerUse"),
+            cancelButton: t("folders.pickerCancel"),
+          },
+        });
       } catch (err) {
         const message = String(err);
         if (!/cancelled/i.test(message)) {

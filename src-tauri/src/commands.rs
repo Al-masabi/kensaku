@@ -679,15 +679,18 @@ pub fn request_storage(app: AppHandle) -> Result<crate::mob::StorageStatus, Stri
 /// folders on Android). Returns a filesystem path or an error — never a
 /// `content://` URI (see ANDROID_PLAN.md §3 "Phase 2 notes").
 #[tauri::command]
-pub fn pick_folder_native(app: AppHandle) -> Result<String, String> {
+pub fn pick_folder_native(
+    app: AppHandle,
+    labels: Option<serde_json::Value>,
+) -> Result<String, String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = &app;
+        let _ = (&app, labels);
         Err("pick_folder_native is Android-only; use the desktop folder picker".to_string())
     }
     #[cfg(target_os = "android")]
     {
-        crate::mob::pick_folder(&app)
+        crate::mob::pick_folder(&app, labels)
     }
 }
 

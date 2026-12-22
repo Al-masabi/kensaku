@@ -65,6 +65,9 @@
     "pathPlaceholder": "Or type a path — ~ works, commas separate several",
     "addFolder": "Add folder",
     "pickerUnavailable": "Folder picker unavailable here — type a path below instead. ({{error}})",
+    "pickerTitle": "Select folder",
+    "pickerUse": "Use this folder",
+    "pickerCancel": "Cancel",
     "folderNotFound": "Folder not found: {{path}}",
     "notDirectory": "Not a folder: {{path}}",
     "validationFailed": "Could not validate folder: {{path}}"
