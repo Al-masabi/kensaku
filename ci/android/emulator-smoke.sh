@@ -1,62 +1,251 @@
 #!/usr/bin/env bash
 # Emulator smoke test for the Android port (android.yml "emulator" job).
 #
-# Verifies, against a real booted emulator:
-#   1. the debug APK installs and launches,
-#   2. a relaunch with a seeded "launcher"-mode config still shows the window
-#      (regression for the 2026-12 phone-test white-screen freeze) and the
-#      config is clamped to app mode,
-#   3. an Arabic filename with spaces opens through the app's real
-#      FileShareProvider opener (debug OpenProbeActivity).
+# Against a real booted emulator it checks:
+#   1. first launch on a fresh install shows the setup screen,
+#   2. relaunch with a saved "launcher" config shows the home screen and the
+#      config is rewritten to "app" (the 2026-12 white-screen freeze),
+#   3. Back, then launching again into the still-running process, shows the UI,
+#   4. searching and tapping a PDF with an Arabic name and spaces hands it to
+#      another app that can read it; without a viewer the app says so,
+#   5. "show in folder" opens the system Files app.
 #
-# Runs as one script: the workflow's script input executes lines in separate
-# shells, so state must not be split across workflow lines.
-set -euxo pipefail
+# "The process is alive" is not proof: the freeze kept a live process with an
+# empty window. Every launch check therefore reads text out of the web page.
+#
+# Results go to GitHub annotations as well as the log, so they can be read
+# through the API. Runs as one script: the workflow's script input executes
+# lines in separate shells.
+set -uo pipefail
 
-# The artifact may hold several APKs (both ABIs build in the same job);
-# prefer the x86_64 one — the emulator image is x86_64.
+PKG=com.gochi.kensaku
+ACTIVITY=$PKG/.MainActivity
+CFGDIR=/data/media/0/Android/data/$PKG/files/kensaku
+FIXTURE="resume نسخة نهائية 2026.pdf"
+TMP="${RUNNER_TEMP:-/tmp}"
+STEP="setup"
+
+escape() { sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\r//g;s/\n/%0A/g'; }
+report() { echo "::$1 title=$2::$(printf '%s' "$3" | head -c 6000 | escape)"; }
+
+fail() {
+  echo "FAILED at [$STEP]: $1"
+  local log
+  log="$(adb logcat -d -v time 2>/dev/null |
+    grep -E 'KensakuBoot|KensakuOpen|KensakuViewer|RustStdoutStderr|Tauri|AndroidRuntime|FATAL|chromium|ActivityTaskManager: (START|Displayed)' |
+    tail -n 45 | cut -c1-260)"
+  report error "Smoke failed: $STEP" "$1
+--- focus
+$(adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp')
+--- screen text
+$(screen_text | head -n 40)
+--- logcat
+$log"
+  exit 1
+}
+
+# All text the accessibility tree exposes, which includes the web page.
+dump_ui() {
+  adb shell rm -f /sdcard/ui.xml >/dev/null 2>&1
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb shell cat /sdcard/ui.xml 2>/dev/null
+}
+screen_text() {
+  dump_ui | grep -oE '(text|content-desc)="[^"]+"' | sed -E 's/^[a-z-]+="(.*)"$/\1/' | sort -u
+}
+
+# wait_text <extended regex> <seconds>
+wait_text() {
+  local deadline=$((SECONDS + $2))
+  while [ $SECONDS -lt $deadline ]; do
+    if screen_text | grep -qE "$1"; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+# wait_log <extended regex> <seconds>
+wait_log() {
+  local deadline=$((SECONDS + $2))
+  while [ $SECONDS -lt $deadline ]; do
+    if adb logcat -d | grep -qE "$1"; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+# tap_text <regex>: taps the first node whose text, description or class matches.
+tap_text() {
+  local xy
+  xy="$(dump_ui | python3 -c '
+import re, sys
+import xml.etree.ElementTree as ET
+raw = sys.stdin.read()
+for node in ET.fromstring(raw[raw.index("<?xml"):]).iter("node"):
+    label = " ".join(node.get(k, "") for k in ("text", "content-desc", "class"))
+    if re.search(sys.argv[1], label):
+        a, b, c, d = map(int, re.findall(r"-?\d+", node.get("bounds")))
+        if c > a and d > b:
+            print((a + c) // 2, (b + d) // 2)
+            break
+' "$1")"
+  [ -n "$xy" ] || return 1
+  # shellcheck disable=SC2086
+  adb shell input tap $xy
+}
+
+launch() {
+  adb logcat -c
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $ACTIVITY
+}
+
+# Milestones of the last launch, in ms since Android started the activity.
+timings() {
+  adb logcat -d -v epoch | python3 -c '
+import re, sys
+start = None
+for line in sys.stdin:
+    m = re.match(r"\s*(\d+\.\d+)", line)
+    if not m:
+        continue
+    at = float(m.group(1))
+    if start is None and "START u0" in line and "com.gochi.kensaku/" in line:
+        start = at
+    hit = re.search(r"(KensakuBoot\s*: .*|boot: .*|\[boot\] .*|Displayed com\.gochi\.kensaku.*)", line)
+    if start is not None and hit:
+        print(f"{(at - start) * 1000:7.0f} ms  {hit.group(1).strip()[:110]}")
+'
+}
+
+# --- setup -----------------------------------------------------------------
+adb root >/dev/null
+sleep 2
+adb wait-for-device
+adb logcat -G 8M
+
 APK="$(find apk -name '*x86_64*.apk' | head -1)"
 APK="${APK:-$(find apk -name '*.apk' | head -1)}"
-adb install -r "$APK"
+adb install -r "$APK" || fail "the APK does not install"
 
-# An Arabic filename with spaces (round-3 requirement).
-FIXTURE="resume نسخة نهائية 2026.pdf"
-printf '%%PDF-1.4 smoke fixture\n' > "$RUNNER_TEMP/$FIXTURE"
+printf '%%PDF-1.4 smoke fixture\n' > "$TMP/$FIXTURE"
+printf 'quarterly notes about invoices and travel\n' > "$TMP/notes.txt"
 adb shell mkdir -p /sdcard/Download
-adb push "$RUNNER_TEMP/$FIXTURE" "/sdcard/Download/$FIXTURE"
+adb push "$TMP/$FIXTURE" "/sdcard/Download/$FIXTURE" || fail "cannot push the fixture"
+adb push "$TMP/notes.txt" /sdcard/Download/notes.txt
+adb shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
 
-# Create the app's external data dir tree as shell first (the app uid may
-# only write INSIDE its own /Android/data/<pkg> subtree, not create the
-# chain), so the app uses the external config dir like on a real phone.
-CFGDIR=/sdcard/Android/data/com.gochi.kensaku/files/kensaku
-adb shell mkdir -p "$CFGDIR"
+# --- 1. fresh install ------------------------------------------------------
+STEP="first launch"
+launch
+wait_log '\[boot\] UI ready' 60 || fail "the web UI never became ready"
+wait_text 'Kensaku|Continue|Next|Welcome' 20 || fail "no setup text on screen"
+FIRST="$(timings)"
+echo "$FIRST"
 
-# --- launch #1 (fresh install: the setup screen must come up) ---
-adb shell monkey -p com.gochi.kensaku -c android.intent.category.LAUNCHER 1
-sleep 25
-adb shell pidof com.gochi.kensaku
-adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | grep -q com.gochi.kensaku
+# --- 2. relaunch with a saved launcher config ------------------------------
+STEP="relaunch with a launcher config"
+adb shell am force-stop $PKG
+sleep 1
+# As root, then handed to the app's uid. The static embedding model is part of
+# a finished setup and is what a real launch has to load.
+adb shell mkdir -p $CFGDIR/models
+# Edit the config the first launch wrote. A hand-written one that misses a
+# required field counts as corrupt and is replaced by defaults, which would
+# pass this step without testing anything.
+adb pull $CFGDIR/config.json "$TMP/config.json" || fail "the first launch wrote no config"
+python3 - "$TMP/config.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+config = json.load(open(path))
+config.update(is_setup_complete=True, first_scan_done=True, app_mode="launcher",
+              auto_update=True, auto_install_updates=True, ocr_enabled=False, theme="dark",
+              watched_dirs=["/storage/emulated/0/Download"])
+json.dump(config, open(path, "w"))
+PY
+adb push "$TMP/config.json" $CFGDIR/config.json || fail "cannot seed the config"
+for f in model.safetensors tokenizer.json config.json; do
+  curl -fsSL --retry 3 -o "$TMP/$f.model" "https://huggingface.co/minishlab/potion-base-8M/resolve/main/$f" &&
+    adb push "$TMP/$f.model" "$CFGDIR/models/$f" >/dev/null ||
+    echo "::warning::model file $f not available; launch timing excludes the model"
+done
+OWNER="$(adb shell stat -c %u /data/data/$PKG | tr -d '\r')"
+adb shell chown -R "$OWNER" /data/media/0/Android/data/$PKG
+adb shell chmod -R a+rwX /data/media/0/Android/data/$PKG
+launch
+wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+adb shell cat $CFGDIR/config.json | tr -d ' \r\n' | grep -q '"app_mode":"app"' ||
+  fail "launcher mode was not rewritten: $(adb shell cat $CFGDIR/config.json | head -c 600)"
+adb shell cat $CFGDIR/config.json | tr -d ' \r\n' | grep -q '"auto_update":false' ||
+  fail "auto-update was not switched off"
+# Let the first scan finish, so the next cold launch has an index to load.
+sleep 20
 
-# --- relaunch with a "launcher"-mode config: the white-screen freeze bug
-# (window never shown on Android) must NOT return ---
-# The Android config dir is the app's EXTERNAL files dir
-# ($EXTERNAL_STORAGE/Android/data/com.gochi.kensaku/files/kensaku) — run-as
-# writes the file because that UID owns the app's own external subtree.
-adb shell am force-stop com.gochi.kensaku
+STEP="cold relaunch with an index"
+adb shell am force-stop $PKG
+sleep 2
+launch
+wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+COLD="$(timings)"
+echo "$COLD"
+
+# --- 3. Back, then launch into the live process ----------------------------
+STEP="back then relaunch"
+PID="$(adb shell pidof $PKG)"
+# `finish` is what Back does before Android 12 and what the system does to a
+# background activity; `am` cannot finish one, so ask the test hook to.
+adb shell am start -n $PKG/.mob.OpenProbeActivity -e mode finish-main >/dev/null
 sleep 3
-adb shell "run-as com.gochi.kensaku sh -c 'cat > $CFGDIR/config.json'" <<'EOF'
-{"is_setup_complete": true, "app_mode": "launcher"}
-EOF
-adb shell monkey -p com.gochi.kensaku -c android.intent.category.LAUNCHER 1
-sleep 25
-adb shell pidof com.gochi.kensaku
-adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | grep -q com.gochi.kensaku
-# The seeded "launcher" mode must have been clamped to "app" and saved.
-adb shell "run-as com.gochi.kensaku grep -r '\"app_mode\":\"app\"' $CFGDIR/ | head -1"
+launch
+wait_log '\[boot\] UI ready' 30 || fail "blank screen after relaunching into pid $PID"
+[ "$(adb shell pidof $PKG)" = "$PID" ] || fail "the process restarted, so the case was not exercised"
+WARM="$(timings)"
 
-# --- open the Arabic filename through the real opener ---
-adb shell am start -n com.gochi.kensaku/com.gochi.kensaku.mob.OpenProbeActivity -e path \"/storage/emulated/0/Download/$FIXTURE\"
-sleep 6
-adb logcat -d -s KensakuOpen | grep -q 'ok mode=view'
+# --- 4. search and tap the PDF ---------------------------------------------
+STEP="search"
+sleep 3
+tap_text 'android.widget.EditText' || fail "no search field on screen"
+adb shell input text resume
+wait_text 'resume نسخة' 30 || fail "the Arabic file is not in the results"
 
+STEP="tap without a viewer"
+for other in $(adb shell cmd package query-activities --brief -a android.intent.action.VIEW \
+  -c android.intent.category.DEFAULT -d content://x/y -t application/pdf | grep / | cut -d/ -f1 | sort -u); do
+  adb shell pm disable-user --user 0 "$other" >/dev/null
+done
+adb logcat -c
+tap_text 'resume نسخة' || fail "cannot find the result to tap"
+wait_log 'KensakuOpen.*error=no-app' 15 || fail "expected no-app, got: $(adb logcat -d -s KensakuOpen | tail -n 3)"
+wait_text 'No app on this device can open this file' 10 || fail "no message shown to the user"
+
+STEP="tap with a viewer"
+bash "$(dirname "$0")/test-viewer/build.sh" "$TMP/viewer.apk" || fail "test viewer does not build"
+adb install -r "$TMP/viewer.apk" || fail "test viewer does not install"
+adb logcat -c
+tap_text 'resume نسخة' || fail "cannot find the result to tap"
+wait_log 'KensakuViewer.*read type=application/pdf head=%PDF-1.4 name=resume نسخة نهائية 2026.pdf' 20 ||
+  fail "the viewer did not get the file: $(adb logcat -d -s KensakuViewer KensakuOpen | tail -n 4)"
+OPENED="$(adb logcat -d -s KensakuViewer | tail -n 1)"
+
+# --- 5. show in folder -----------------------------------------------------
+STEP="show in folder"
+adb shell "am start -n $PKG/.mob.OpenProbeActivity -e mode show -e path '/storage/emulated/0/Download/$FIXTURE'" >/dev/null
+FOCUS=""
+for _ in $(seq 15); do
+  sleep 1
+  FOCUS="$(adb shell dumpsys window | grep mCurrentFocus)"
+  echo "$FOCUS" | grep -q documentsui && break
+done
+echo "$FOCUS" | grep -q documentsui || fail "the Files app did not open: $FOCUS"
+wait_text 'notes.txt|resume' 15 || fail "the Files app does not show the folder"
+
+report notice "Smoke passed" "First launch (fresh install):
+$FIRST
+
+Cold relaunch (index + model):
+$COLD
+
+Relaunch into a live process:
+$WARM
+
+$OPENED"
 echo "Emulator smoke passed"
