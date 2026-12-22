@@ -2351,6 +2351,29 @@ mod tests {
     }
 
     #[test]
+    fn alias_word_finds_a_file_by_name_without_readable_text() {
+        // A scanned PDF has metadata but no document in the content index.
+        let temp = temp_index("alias-name");
+        let mut metadata = MetadataStore::without_db();
+        let name = "resume نسخة نهائية 2026.pdf";
+        metadata.add(entry(1, &format!("/docs/{name}"), name));
+        metadata.add(entry(2, "/docs/notes.txt", "notes.txt"));
+
+        let response = SearchDispatcher::search_response_with_aliases(
+            "resume",
+            &metadata,
+            &temp.index,
+            None,
+            false,
+            10,
+            1,
+            &[("resume".to_string(), vec!["cv".to_string()])],
+        );
+        let names: Vec<_> = response.results.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, [name]);
+    }
+
+    #[test]
     fn fast_response_never_reads_or_returns_snippets() {
         let temp = temp_index("fast-snippets");
         let index = temp.index.as_ref().unwrap();

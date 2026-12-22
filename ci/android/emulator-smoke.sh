@@ -77,7 +77,17 @@ wait_log() {
 }
 
 # tap_text <regex>: taps the first node whose text, description or class matches.
+# A WebView only builds its accessibility tree once something has asked for it,
+# so the first dump after a launch can be empty: look a few times.
 tap_text() {
+  local _
+  for _ in 1 2 3 4 5; do
+    tap_once "$1" && return 0
+    sleep 1
+  done
+  return 1
+}
+tap_once() {
   local xy
   xy="$(dump_ui | python3 -c '
 import re, sys
@@ -101,20 +111,6 @@ for node in ET.fromstring(raw[raw.index("<?xml"):]).iter("node"):
 put_data() {
   adb push "$1" /data/local/tmp/put >/dev/null &&
     adb shell "cat /data/local/tmp/put | run-as $PKG sh -c 'mkdir -p files/kensaku/models && cat > files/kensaku/$2'"
-}
-
-# The search field shares a row with the Settings button at its right end. Some
-# WebView versions leave the focused field out of the accessibility dump, so
-# fall back to tapping the row itself, as a finger would.
-tap_search_field() {
-  tap_text 'widget\.(EditText|AutoCompleteTextView)' && return 0
-  echo "::warning::search field not in the accessibility dump: $(nodes | tr '\n' ';' | head -c 1500)"
-  local xy
-  xy="$(nodes | sed -nE 's/^.*\[[0-9]+,([0-9]+)\]\[[0-9]+,([0-9]+)\] Settings$/\1 \2/p' | head -n 1)"
-  [ -n "$xy" ] || return 1
-  # shellcheck disable=SC2086
-  set -- $xy
-  adb shell input tap 120 $((($1 + $2) / 2))
 }
 
 # One line per node: short class, bounds, text or description.
@@ -249,7 +245,8 @@ report notice "Boot: relaunch into a live process" "$(timings)"
 # --- 5. search and tap the PDF ---------------------------------------------
 STEP="search"
 sleep 3
-tap_search_field || fail "no search field on screen: $(nodes | head -c 3000)"
+# A text field with suggestions is reported as AutoCompleteTextView.
+tap_text 'widget\.(EditText|AutoCompleteTextView)' || fail "no search field on screen: $(nodes | head -c 3000)"
 sleep 1
 adb shell input text resume
 # The home screen lists the file under Recent, so its name alone proves nothing:

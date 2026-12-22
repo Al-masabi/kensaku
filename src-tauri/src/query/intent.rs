@@ -333,8 +333,10 @@ pub fn compile_with_aliases(raw: &str, aliases: &[(String, Vec<String>)]) -> Int
                     .map(|w| regex::escape(w))
                     .collect::<Vec<_>>()
                     .join("|");
+                // The word itself stays in the query. Regex clauses only see the
+                // content index, which has no entry for a file without readable
+                // text (a scanned PDF), so its name would never be matched.
                 let raw = format!("re:\"(?i)({})\"", alternation);
-                work = re.replace(&work, " ").to_string();
                 appends.push(raw.clone());
                 chips.push(InterpretationChip {
                     kind: "alias".to_string(),
@@ -429,7 +431,7 @@ mod tests {
     fn alias_expands_into_or_regex() {
         let aliases = vec![("resume".to_string(), vec!["cv".to_string()])];
         let intent = compile_with_aliases("resume", &aliases);
-        assert!(intent.query.contains("re:\"(?i)(resume|cv)\""));
+        assert_eq!(intent.query, "resume re:\"(?i)(resume|cv)\"");
         assert!(intent.chips.iter().any(|c| c.kind == "alias"));
     }
 
