@@ -270,6 +270,38 @@ fn default_app_mode() -> String {
 /// - `exe_path`: `current_exe()` when resolvable, `None` otherwise.
 /// - `platform_default`: `dirs::config_dir()`, allowed to be `None` on
 ///   exotic platforms, in which case a relative fallback is used.
+/// The platform default base directory (`dirs::config_dir()`). On Android
+/// `dirs` has no writable location, so use the app-specific external dir —
+/// the path behind `getExternalFilesDir(null)` (ANDROID_PLAN.md §5 phase 2,
+/// "data dir via app paths").
+fn platform_config_dir() -> Option<PathBuf> {
+    #[cfg(not(target_os = "android"))]
+    {
+        dirs::config_dir()
+    }
+    #[cfg(target_os = "android")]
+    {
+        android_external_files_dir().or_else(dirs::config_dir)
+    }
+}
+
+/// `$EXTERNAL_STORAGE/Android/data/com.gochi.kensaku/files`, created on
+/// demand (an app's own external dir needs no permission).
+#[cfg(target_os = "android")]
+fn android_external_files_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("EXTERNAL_STORAGE")?;
+    let dir = PathBuf::from(base)
+        .join("Android")
+        .join("data")
+        .join("com.gochi.kensaku")
+        .join("files");
+    if dir.is_dir() || std::fs::create_dir_all(&dir).is_ok() {
+        Some(dir)
+    } else {
+        None
+    }
+}
+
 fn resolve_config_dir(
     env: Option<&std::ffi::OsStr>,
     exe_path: Option<&std::path::Path>,
@@ -513,11 +545,12 @@ impl KensakuConfig {
     ///    Nix/Flatpak/packagers).
     /// 2. Portable mode: if a `portable` or `kensaku.portable` marker file
     ///    sits next to the executable, everything lives in `<exe_dir>/data`.
-    /// 3. The platform default (`~/.config/kensaku`, `%APPDATA%\\kensaku`, …).
+    /// 3. The platform default (`~/.config/kensaku`, `%APPDATA%\\kensaku`, …;
+    ///    on Android the app-specific external dir, shown in Doctor).
     pub fn config_dir() -> PathBuf {
         let env_dir = std::env::var_os("KENSAKU_DATA_DIR");
         let exe_path = std::env::current_exe().ok();
-        resolve_config_dir(env_dir.as_deref(), exe_path.as_deref(), dirs::config_dir())
+        resolve_config_dir(env_dir.as_deref(), exe_path.as_deref(), platform_config_dir())
     }
 
     pub fn config_path() -> PathBuf {
