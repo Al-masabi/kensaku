@@ -192,7 +192,7 @@ Legend: ✅ **Port as-is** · 🔧 **Adapt** (how) · ⛔ **Impossible on Androi
 |---|---|---|---|
 | 69 | Guided first-run setup (folders, exclusions, prefs, optional packs, first scan, Done) | 🔧 Adapt | Same steps + **storage permission step** (see §3): request "All files access" via the system settings intent (sideload-appropriate), fall back to SAF folder grants; setup explains why |
 | 70 | **Storage permission flow** (requirement) | ➕ Adapt | See §3 |
-| 71 | Folders: add/remove roots, drag-and-drop, Names-only switch | 🔧 Adapt | Drag-and-drop replaced by picker + "Add current folder"; Names-only kept |
+| 71 | Folders: add/remove roots, drag-and-drop, Names-only switch | 🔧 Adapt | Drag-and-drop replaced by the **app-built folder picker** returning real paths (the dialog plugin cannot pick folders on Android — verified, see §3 Phase 2 note 3); Names-only kept |
 | 72 | Exclusion presets (Developer / Creative / All-round), custom dirs + extensions | ✅ Port as-is | Pure Rust + UI |
 | 73 | Search settings: thumbnails, layout, semantic toggle, OCR engine/language, crawl mode, pause, aliases, cheat sheet | 🔧 Adapt | As-is except OCR engine list (no Tesseract row) and crawl mode gains a battery hint |
 | 74 | Meaning search settings: model status, f32 table switch, queue depth, Re-embed, model files | 🔧 Adapt | Reused; downloads shown in MB with mobile data warning |
@@ -256,9 +256,11 @@ Legend: ✅ **Port as-is** · 🔧 **Adapt** (how) · ⛔ **Impossible on Androi
      Chosen because this APK is for **sideloading** (not Play), and desktop-parity
      indexing of shared storage needs it. The setup copy explains what is
      indexed and that nothing leaves the device.
-   - Fallback: SAF tree picker (`tauri-plugin-dialog`) granting one or more
-     trees; indexed roots are persisted as URI grants; degrade gracefully (a
-     scoped setup indexes only granted trees and says so).
+   - Fallback: SAF tree picker (app-built Kotlin picker, `ACTION_OPEN_DOCUMENT_TREE`
+     — the dialog plugin cannot pick folders on Android, see the Phase 2
+     note below); tree URIs are mapped back to real filesystem paths where
+     possible, otherwise rejected; degrade gracefully (a scoped setup indexes
+     only usable trees and says so).
    - Media-only shortcut: `READ_MEDIA_IMAGES/AUDIO/VIDEO` path for users who
      want a lighter scope.
    - Re-check on resume; Doctor reports the effective scope.
@@ -272,6 +274,39 @@ Legend: ✅ **Port as-is** · 🔧 **Adapt** (how) · ⛔ **Impossible on Androi
    background indexing story (§2.5).
 6. **Battery API bridge** — Kotlin exposes charging state to `util/power.rs`.
 7. **Local HTTP MCP** — §2.8, off by default.
+
+### Phase 2 notes (recorded from the Phase 1 device test on a real phone)
+
+1. **Safe-area insets:** the top buttons (theme + minimize row in the setup
+   header) overlap the Android status bar — the webview draws edge-to-edge
+   behind it. Phase 2 must apply `env(safe-area-inset-*)` (with
+   `viewport-fit=cover` + the Android window-insets bridge) to the app shell,
+   starting with the setup header.
+2. **Desktop window chrome on Android:** the setup header shows a **minimize
+   button** (`getCurrentWindow().minimize()` in `src/components/SetupModal.tsx`)
+   and `WindowModePicker` draws desktop traffic-light dots. On Android these
+   are meaningless — hide the minimize button and the desktop window-frame UI
+   there (the "launcher vs app" choice maps to "open straight into search").
+3. **tauri-plugin-dialog cannot pick folders on Android** (verified 2026-12
+   against the official plugin docs: the Supported Platforms table says
+   *"android — Does not support folder picker"*, and even single-file
+   `open()` returns `content://` URIs, never filesystem paths). The Rust
+   indexer walks real paths (jwalk + `std::fs`), so the storage flow above is
+   sharpened:
+   - **Primary — "All files access" (`MANAGE_EXTERNAL_STORAGE`):** granted via
+     the system settings intent; watched roots are plain paths
+     (`/storage/emulated/0/…`) walked exactly as on desktop. The in-app
+     folder picker is then **app-built** (Kotlin in `ci/android/overlay`,
+     listing directories with `java.io.File` under the granted scope),
+     returning real paths.
+   - **Fallback — scoped SAF tree picker** (Kotlin `ACTION_OPEN_DOCUMENT_TREE`)
+     whose tree URI is mapped back to a real path (`DocumentsContract` →
+     `/storage/emulated/0/…`) where possible; trees that cannot be mapped to
+     a path are rejected with a clear message (never passed to the walker as
+     `content://`).
+   - Frontend `open({ directory: true })` calls get an Android alias routing
+     to the app's own picker plugin (the pattern used by other Tauri Android
+     apps), so call sites stay unchanged.
 
 ## 4. Build and CI (a phase is done only when this passes)
 
@@ -330,6 +365,33 @@ Release signing is out of scope (debug APK artifact only, as requested).
 
 **Every phase report ends with a «ما يجب تجربته على هاتفك» checklist** — exact,
 numbered steps (install-over, what to open, what to observe).
+
+### Phase 1b spike — Arabic OCR (implementation record)
+
+Spike lives in `tools/arabic-ocr-spike/` (committed fixtures + scripts; models
+are never committed — CI downloads them). CI job: `.github/workflows/arabic-ocr.yml`
+("Arabic OCR spike"), runs on every push alongside the other workflows.
+
+- **Engine under test:** PP-OCRv5 mobile — `ch_PP-OCRv5_det_mobile` (det) +
+  `arabic_PP-OCRv5_rec_mobile` (rec) via RapidOCR + onnxruntime, Arabic dict
+  `ppocr/utils/dict/arabic_dict.txt` (405 B, committed). cls disabled.
+  SHA-256 of the ONNX files is printed per run and checked against the pinned
+  mirror (alhusamia/nazra-models v1 = RapidOCR v3.10.0 copies): rec
+  `c1192e63…44e9295`, det `4d97c44a…5c6ae78ae`.
+- **Fixtures** (rendered from `expected.json` with Amiri SIL OFL 1.1):
+  `clean_simple` (مرحبا بك في تطبيق كينساكو), `mixed_latin` (التقرير النهائي نسخة v2
+  لعام 2026), `digits_arabic` (الرصيد هو ١٢٣٤٥٦٧٨٩٠ ريال), `multiline_rtl` (3 lines,
+  top→bottom order + RTL logical order), `degraded_scan` (blur + noise + skew +
+  JPEG q38 phone-scan simulation).
+- **Metrics per fixture:** CER raw and CER normalized (أإآ→ا, ة→ه, ى→ي, strip
+  diacritics/tatweel), reversed-output detection (logical vs visual order),
+  multi-line ordering, Arabic-Indic digit-run fidelity. Results land in
+  `out/results.json` (CI artifact `arabic-ocr-spike-results`) + the job summary.
+- **Verdict (recorded after the run):** _pending — filled from the CI run below._
+  Decision gate: quality OK → PP-OCRv5 Arabic pack is the Phase 4 engine;
+  quality poor or unusable order → **Tesseract4Android** (#36) becomes the
+  planned Arabic engine, and/or a visual→logical bidi post-process is specified
+  for the rec output.
 
 ## 6. Testing policy (no feature is claimed without evidence)
 

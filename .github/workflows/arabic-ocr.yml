@@ -1,0 +1,37 @@
+name: Arabic OCR spike
+
+# Phase 1b (ANDROID_PLAN.md): measures PP-OCRv5 mobile Arabic OCR quality and
+# RTL output order on the committed fixtures under tools/arabic-ocr-spike/.
+# This is a measurement job — it prints a verdict table; it does not gate APKs.
+
+on:
+  push:
+    branches: [master, "arena/**"]
+  workflow_dispatch:
+
+jobs:
+  spike:
+    name: Arabic OCR spike
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+
+      - name: Install spike dependencies
+        run: python3 -m pip install --disable-pip-version-check rapidocr onnxruntime numpy
+
+      - name: Run Arabic OCR spike
+        run: python3 tools/arabic-ocr-spike/run_spike.py
+        env:
+          OCR_MODEL_DIR: ${{ runner.temp }}/ocr-models
+
+      - name: Upload spike results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: arabic-ocr-spike-results
+          path: tools/arabic-ocr-spike/out/
+          if-no-files-found: error

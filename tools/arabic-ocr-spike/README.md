@@ -1,0 +1,52 @@
+# Arabic OCR spike (Phase 1b)
+
+Measures whether PP-OCRv5 mobile Arabic OCR (the model family the Android app
+will embed) is good enough for Kensaku's Arabic indexing, per `ANDROID_PLAN.md`
+Phase 1b. Run early, before Phase 3's extractor work.
+
+## What it measures
+
+Fixtures in `fixtures/` (rendered from `expected.json` with Amiri, SIL OFL 1.1 —
+see `fonts/OFL.txt`):
+
+| fixture | content | probes |
+|---|---|---|
+| `clean_simple.png` | مرحبا بك في تطبيق كينساكو | plain Arabic accuracy |
+| `mixed_latin.png` | التقرير النهائي نسخة v2 لعام 2026 | embedded Latin words + Western digits |
+| `digits_arabic.png` | الرصيد هو ١٢٣٤٥٦٧٨٩٠ ريال | Arabic-Indic digits ٠–٩ |
+| `multiline_rtl.png` | 3 Arabic lines | line order top→bottom + RTL logical order |
+| `degraded_scan.png` | phone-scan simulation (blur, noise, skew, JPEG) | realistic quality floor |
+
+`run_spike.py` reports per fixture:
+
+- CER (raw and normalized: أإآ→ا, ة→ه, ى→ي, diacritics/tatweel stripped)
+- whether recogniser output is **logical order** or **reversed (visual order)**
+- multi-line ordering and digit-run handling
+
+## Models
+
+RapidOCR downloads (network required) `ch_PP-OCRv5_det_mobile.onnx` +
+`arabic_PP-OCRv5_rec_mobile.onnx` (cls disabled). Expected SHA-256 (mirror
+`alhusamia/nazra-models` v1, RapidOCR v3.10.0) are pinned inside
+`run_spike.py` and verified after download. Set `OCR_MODEL_DIR` to cache.
+
+## Run locally
+
+```sh
+python3 -m pip install rapidocr onnxruntime numpy
+python3 tools/arabic-ocr-spike/run_spike.py   # writes out/results.json
+```
+
+CI: `.github/workflows/arabic-ocr.yml` (`Arabic OCR spike`) runs the same on
+every push and uploads `arabic-ocr-spike-results` (results.json + step summary).
+
+Regenerate fixtures (only needed if `expected.json` changes):
+
+```sh
+python3 -m pip install pillow arabic-reshaper python-bidi
+python3 tools/arabic-ocr-spike/render_fixtures.py
+```
+
+The spike is a measurement, not a quality gate: the verdict (good enough /
+needs Tesseract fallback / needs reordering post-process) is recorded in
+`ANDROID_PLAN.md` Phase 1b.
