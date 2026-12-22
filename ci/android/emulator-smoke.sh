@@ -25,6 +25,12 @@ printf '%%PDF-1.4 smoke fixture\n' > "$RUNNER_TEMP/$FIXTURE"
 adb shell mkdir -p /sdcard/Download
 adb push "$RUNNER_TEMP/$FIXTURE" "/sdcard/Download/$FIXTURE"
 
+# Create the app's external data dir tree as shell first (the app uid may
+# only write INSIDE its own /Android/data/<pkg> subtree, not create the
+# chain), so the app uses the external config dir like on a real phone.
+CFGDIR=/sdcard/Android/data/com.gochi.kensaku/files/kensaku
+adb shell mkdir -p "$CFGDIR"
+
 # --- launch #1 (fresh install: the setup screen must come up) ---
 adb shell monkey -p com.gochi.kensaku -c android.intent.category.LAUNCHER 1
 sleep 25
@@ -35,11 +41,9 @@ adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | grep -q com.goc
 # (window never shown on Android) must NOT return ---
 # The Android config dir is the app's EXTERNAL files dir
 # ($EXTERNAL_STORAGE/Android/data/com.gochi.kensaku/files/kensaku) — run-as
-# writes it because that UID owns the app's own external dirs.
+# writes the file because that UID owns the app's own external subtree.
 adb shell am force-stop com.gochi.kensaku
 sleep 3
-CFGDIR=/sdcard/Android/data/com.gochi.kensaku/files/kensaku
-adb shell "run-as com.gochi.kensaku sh -c 'mkdir -p $CFGDIR'"
 adb shell "run-as com.gochi.kensaku sh -c 'cat > $CFGDIR/config.json'" <<'EOF'
 {"is_setup_complete": true, "app_mode": "launcher"}
 EOF
