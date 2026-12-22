@@ -349,14 +349,23 @@ sleep 5
 
 report notice "Smoke passed" "$OPENED"
 
-# Informational: which health checks warn on a healthy install.
-adb shell am force-stop $PKG
-sleep 1
-launch >/dev/null
-wait_log '\[boot\] UI ready' 30
-sleep 3
-if tap_text '[0-9]+ (health )?issue'; then
+# Informational: which health checks warn, on a finished install and on one
+# whose model downloads all failed.
+health() {
+  adb shell am force-stop $PKG
+  sleep 1
+  launch >/dev/null
+  wait_log '\[boot\] UI ready' 30
   sleep 5
-  report notice "Health page" "$(screen_text)"
-fi
+  tap_text '[0-9]+ (health )?issue' || { report notice "Health: $1" "no issues shown"; return; }
+  sleep 3
+  tap_text '^Run checks' && sleep 8
+  report notice "Health: $1" "$(nodes | sed -E 's/^[A-Za-z]+ \[[^ ]+ ?//' | grep . | sed -n '/^Run checks/,$p')"
+}
+health "models present, OCR off"
+sed 's/"ocr_enabled": false/"ocr_enabled": true/' "$TMP/config.json" > "$TMP/config-ocr.json"
+adb shell am force-stop $PKG
+put_data "$TMP/config-ocr.json" config.json
+adb shell rm -rf $CFGDIR/models
+health "no models, OCR on"
 echo "Emulator smoke passed"
