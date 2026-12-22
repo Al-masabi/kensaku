@@ -550,7 +550,11 @@ impl KensakuConfig {
     pub fn config_dir() -> PathBuf {
         let env_dir = std::env::var_os("KENSAKU_DATA_DIR");
         let exe_path = std::env::current_exe().ok();
-        resolve_config_dir(env_dir.as_deref(), exe_path.as_deref(), platform_config_dir())
+        resolve_config_dir(
+            env_dir.as_deref(),
+            exe_path.as_deref(),
+            platform_config_dir(),
+        )
     }
 
     pub fn config_path() -> PathBuf {
