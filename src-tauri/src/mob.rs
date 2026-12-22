@@ -11,8 +11,8 @@
 //! filesystem access and uses the dialog plugin's folder picker.
 
 use tauri::{
-    plugin::{Builder, TauriPlugin},
     Runtime,
+    plugin::{Builder, TauriPlugin},
 };
 
 /// Identifies the Kotlin plugin class (package + class name).
@@ -43,7 +43,10 @@ impl StorageStatus {
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown")
                 .to_string(),
-            granted: value.get("granted").and_then(|v| v.as_bool()).unwrap_or(false),
+            granted: value
+                .get("granted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         }
     }
 }
@@ -55,26 +58,28 @@ pub struct Mob<R: Runtime>(tauri::plugin::PluginHandle<R>);
 #[cfg(target_os = "android")]
 impl<R: Runtime> Mob<R> {
     fn call(&self, method: &str) -> Result<serde_json::Value, String> {
-        self.0
-            .run_mobile_plugin::<serde_json::Value>(method, ())
-            .map_err(|e| e.to_string())
+        let result = self.0.run_mobile_plugin::<serde_json::Value>(method, ());
+        result.map_err(|e| e.to_string())
     }
 }
 
 #[cfg(target_os = "android")]
 pub fn check_storage(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
-    tauri::Manager::state::<Mob<tauri::Wry>>(app).call("checkStorage")
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(app);
+    mob.call("checkStorage")
 }
 
 #[cfg(target_os = "android")]
 pub fn request_storage(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
-    tauri::Manager::state::<Mob<tauri::Wry>>(app).call("requestStorage")
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(app);
+    mob.call("requestStorage")
 }
 
 /// Opens the real-path folder picker and returns the picked path.
 #[cfg(target_os = "android")]
 pub fn pick_folder(app: &tauri::AppHandle) -> Result<String, String> {
-    let value = tauri::Manager::state::<Mob<tauri::Wry>>(app).call("pickFolder")?;
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(app);
+    let value = mob.call("pickFolder")?;
     value
         .get("path")
         .and_then(|v| v.as_str())
