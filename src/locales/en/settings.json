@@ -14,7 +14,8 @@
   "meta": {
     "general": {
       "title": "General",
-      "description": "Appearance, invocation and startup behaviour."
+      "description": "Appearance, invocation and startup behaviour.",
+      "descriptionMobile": "Appearance and language."
     },
     "folders": {
       "title": "Folders",

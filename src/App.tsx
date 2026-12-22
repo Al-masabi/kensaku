@@ -151,13 +151,15 @@ function App() {
     // or Escape press.
   }, [showSettings, isSetupComplete]);
 
-  /* Remove the inline loading screen once React has painted, and log how
-     long boot took so a slow startup is measurable from the phone's log. */
+  /* Keep the inline loading screen until there is something to show: before
+     the setup state is known the app renders an empty page. The log line makes
+     a slow startup measurable from the phone's log. */
+  const booting = isSetupComplete === null;
   useEffect(() => {
+    if (booting) return;
     document.getElementById("boot-splash")?.remove();
-    console.log(`[boot] React mounted at ${Math.round(performance.now())}ms`);
-    return () => document.getElementById("boot-splash")?.remove();
-  }, []);
+    console.log(`[boot] UI ready at ${Math.round(performance.now())}ms`);
+  }, [booting]);
   /* The backend config is the durable copy of the theme — localStorage does
      not survive the launcher destroying its webview on hide. Re-apply the
      persisted pick on every (re)mount so close/open keeps the chosen finish. */
@@ -927,6 +929,13 @@ function App() {
     },
     [displayResults, selectedIndex, selectedPaths],
   );
+  /* A tap opens the file on a phone, like every file list there. Selecting on
+     click and opening on double-click is a mouse convention; long-press still
+     brings up the menu. */
+  const tapRow = (idx: number, path: string, mods?: SelectMods) => {
+    pickRow(idx, mods);
+    if (isAndroid() && !mods?.contextMenu) handleOpenFile(path);
+  };
   const isRowSelected = (path: string, idx: number) =>
     selectedPaths.size > 0 ? selectedPaths.has(path) : idx === selectedIndex;
 
@@ -1568,8 +1577,8 @@ function App() {
                             query={query}
                             selected={isRowSelected(res.path, idx)}
                             showThumbs={showThumbs}
-                            onSelect={(mods) => pickRow(idx, mods)}
-                            onOpen={() => handleOpenFile(res.path)}
+                            onSelect={(mods) => tapRow(idx, res.path, mods)}
+                            onOpen={() => { if (!isAndroid()) handleOpenFile(res.path); }}
                             onContextMenu={(x, y) => setMenu({ x, y, result: res })}
                           />
                         ) : (
@@ -1579,8 +1588,8 @@ function App() {
                             index={idx}
                             isSelected={isRowSelected(res.path, idx)}
                             view="grid"
-                            onSelect={(mods) => pickRow(idx, mods)}
-                            onOpen={() => handleOpenFile(res.path)}
+                            onSelect={(mods) => tapRow(idx, res.path, mods)}
+                            onOpen={() => { if (!isAndroid()) handleOpenFile(res.path); }}
                             onReveal={() => handleOpenFolder(res.path)}
                             onCopyPath={() => handleCopyPath(res.path)}
                             onContextMenu={(x, y) => setMenu({ x, y, result: res })}

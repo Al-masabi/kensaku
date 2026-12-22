@@ -8,17 +8,20 @@
       /* First-paint loading screen. On a phone the webview stays white for
          seconds while the bundle boots; this renders instantly instead and
          App.tsx removes it once React has mounted. */
-      html, body { margin: 0; height: 100%; background: #0e0e11; }
+      :root { --splash-bg: #0b0b0c; --splash-fg: #e8e8ec; }
+      :root[data-theme="light"] { --splash-bg: #fbfbfd; --splash-fg: #3a3a40; }
+      html, body { margin: 0; height: 100%; background: var(--splash-bg); }
       #boot-splash {
         position: fixed; inset: 0; display: flex; flex-direction: column;
         align-items: center; justify-content: center; gap: 14px;
-        background: #0e0e11; color: #e8e8ec;
+        background: var(--splash-bg); color: var(--splash-fg);
         font: 500 13px/1.4 system-ui, sans-serif; letter-spacing: 0.12em;
         padding-top: env(safe-area-inset-top);
       }
       #boot-splash .ring {
         width: 26px; height: 26px; border-radius: 50%;
-        border: 2px solid rgba(232, 232, 236, 0.25); border-top-color: #e8e8ec;
+        border: 2px solid color-mix(in srgb, var(--splash-fg) 25%, transparent);
+        border-top-color: var(--splash-fg);
         animation: boot-spin 0.9s linear infinite;
       }
       @keyframes boot-spin { to { transform: rotate(360deg); } }

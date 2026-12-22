@@ -14,7 +14,8 @@
   "meta": {
     "general": {
       "title": "通用",
-      "description": "外观、唤起方式和启动行为。"
+      "description": "外观、唤起方式和启动行为。",
+      "descriptionMobile": "外观和语言。"
     },
     "folders": {
       "title": "文件夹",

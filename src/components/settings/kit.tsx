@@ -26,21 +26,28 @@ export function Field({
   label,
   description,
   hint,
+  stack = false,
   children,
 }: {
   label: string;
   description?: string;
   /** Quiet sub-line under the description, shown only when relevant. */
   hint?: string;
+  /** On a phone, put a wide control under its label instead of beside it. */
+  stack?: boolean;
   children: React.ReactNode;
 }) {
   const labelId = React.useId();
   return (
-    <div className="flex min-h-[52px] items-center justify-between gap-6 border-b border-line px-4 py-2.5 last:border-b-0">
+    <div
+      className={`flex min-h-[52px] justify-between border-b border-line px-4 py-2.5 last:border-b-0 md:flex-row md:items-center md:gap-6 ${
+        stack ? "flex-col gap-2" : "items-center gap-4"
+      }`}
+    >
       <div className="min-w-0 space-y-0.5">
         <p id={labelId} className="text-[13px] font-medium text-fg">{label}</p>
-        {description && <p className="line-clamp-2 text-[12px] leading-[18px] text-muted">{description}</p>}
-        {hint && <p className="line-clamp-2 text-[12px] leading-[18px] text-subtle">{hint}</p>}
+        {description && <p className="text-[12px] leading-[18px] text-muted md:line-clamp-2">{description}</p>}
+        {hint && <p className="text-[12px] leading-[18px] text-subtle md:line-clamp-2">{hint}</p>}
       </div>
       <FieldLabelContext.Provider value={labelId}>
         {children}

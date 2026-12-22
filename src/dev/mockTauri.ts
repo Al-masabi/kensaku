@@ -153,6 +153,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   run_doctor: () => ({ checks: [], summary: { ok: 0, warn: 0, fail: 0 } }),
   get_stats: () => ({ files: 48213, index_bytes: 212_000_000, memory_bytes: 38_000_000 }),
   agent_connect_status: () => [],
+  "plugin:app|version": () => "1.0.20",
   "plugin:event|listen": () => 1,
   "plugin:event|unlisten": () => null,
 };

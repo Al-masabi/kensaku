@@ -76,8 +76,8 @@ export function StatsForNerds() {
 
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between">
-        <p className="text-[11px] text-subtle">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <p className="w-full text-[11px] text-subtle md:mr-auto md:w-auto">
           {live ? t("stats.polled") : t("stats.waiting")}
         </p>
         <button
@@ -113,7 +113,7 @@ export function StatsForNerds() {
 
       {/* Latency */}
       <Card title={t("stats.latency")}>
-        <div className="flex items-center gap-5 px-4 py-3.5">
+        <div className="flex flex-col gap-4 px-4 py-3.5 md:flex-row md:items-center md:gap-5">
           <div className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
             <StatNumber value={q.p50_ms.toFixed(1)} suffix="ms" caption="p50" />
             <StatNumber value={q.p95_ms.toFixed(1)} suffix="ms" caption="p95" />
@@ -130,7 +130,7 @@ export function StatsForNerds() {
               caption={t("stats.last")}
             />
           </div>
-          <div className="flex shrink-0 flex-col items-end gap-1.5">
+          <div className="flex shrink-0 items-center justify-between gap-1.5 md:flex-col md:items-end">
             <Sparkline values={q.history} width={110} height={36} />
             <span className="font-mono text-[11px] text-subtle">
               {t("stats.queries", { count: formatComma(q.total) })}

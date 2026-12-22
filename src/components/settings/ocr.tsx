@@ -262,7 +262,7 @@ export function OcrField({
         />
       </div>
 
-      <div className="mt-3 flex items-center justify-between gap-4 border-t border-line pt-3">
+      <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3 md:flex-row md:items-center md:justify-between md:gap-4">
         <div>
           <p className="text-[11px] font-medium text-fg">{t("ocr.engine")}</p>
           <p className="text-[12px] text-muted">{t("ocr.engineDescription")}</p>
@@ -275,7 +275,7 @@ export function OcrField({
               c ? { ...c, ocr_engine: e.target.value as OcrEngine } : c,
             )
           }
-          className="h-8 rounded-control border border-line bg-[var(--panel)] px-2 text-[11px] text-fg"
+          className="h-8 w-full min-w-0 rounded-control border border-line bg-[var(--panel)] px-2 text-[11px] text-fg md:w-auto"
         >
           {!isAndroid() && (
             <option value="tesseract">{t("ocr.tesseractOption")}</option>

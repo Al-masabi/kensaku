@@ -223,12 +223,12 @@ export function Settings({ onClose, initialSection, onConfigSaved }: SettingsPro
         </div>
 
         <footer className="relative z-10 flex shrink-0 flex-col gap-2 pb-3">
-          <div className="control mx-auto flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5">
-            <span className="flex items-center gap-2 pr-2 text-[12px] text-muted">
+          <div className="control mx-auto flex max-w-full items-center gap-1 rounded-full py-1.5 pl-3 pr-1.5 md:gap-2 md:pl-4">
+            <span className="flex items-center gap-2 whitespace-nowrap pr-1 text-[12px] text-muted md:pr-2">
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors ${dirty ? "bg-warning" : "bg-success/70"}`} />
               {dirty ? t("footer.unsaved") : saved ? t("footer.saved") : t("footer.upToDate")}
             </span>
-            <button type="button" onClick={() => handleSave(true)} disabled={saving || !config} className="btn btn-ghost h-8 !rounded-full px-3 text-[12px]">
+            <button type="button" onClick={() => handleSave(true)} disabled={saving || !config} className="btn btn-ghost h-8 whitespace-nowrap !rounded-full px-2 text-[12px] md:px-3">
               <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
               {t("footer.saveReindex")}
             </button>
@@ -269,7 +269,9 @@ function renderSection(
     case "folders":
       return (
         <>
-          <StorageScope compact />
+          <div className="mb-5">
+            <StorageScope compact />
+          </div>
           <FoldersSection config={config} setConfig={setConfig} />
         </>
       );
@@ -313,7 +315,11 @@ function SectionShell({ section, children }: { section: SectionId; children: Rea
     <div key={section} className="section-enter">
       <SectionHeader
         title={t(`meta.${section}.title`)}
-        description={t(`meta.${section}.description`)}
+        description={t(
+          section === "general" && isAndroid()
+            ? "meta.general.descriptionMobile"
+            : `meta.${section}.description`,
+        )}
       />
       {children}
     </div>
@@ -908,6 +914,7 @@ function SearchSection({
 
       <Card title={t("search.background")}>
         <Field
+          stack
           label={t("search.crawlMode")}
           description={t("search.crawlModeDescription")}
         >
@@ -1065,11 +1072,11 @@ function AiSection({ config, setConfig }: { config: KensakuConfig; setConfig: Re
           <span className="font-mono text-[11px] text-muted">—</span>
         </Field>
         <Field label={t("ai.vector")} description={t("ai.vectorDescription")}>
-          <span className="font-mono text-[11px] text-muted">{formatBytes(stats?.index?.vector_bytes ?? 0)}</span>
+          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted">{formatBytes(stats?.index?.vector_bytes ?? 0)}</span>
         </Field>
         <Field label={t("ai.readiness")} description={t("ai.readinessDescription")}>
           <span
-            className={`font-mono text-[11px] ${
+            className={`shrink-0 whitespace-nowrap font-mono text-[11px] ${
               stats?.runtime?.semantic_ready ? "text-success" : "text-warning"
             }`}
           >
