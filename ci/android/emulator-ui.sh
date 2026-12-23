@@ -26,11 +26,11 @@ wait_text '^1 result$' 30 || fail "typing did not find exactly the one matching 
 
 # uiautomator does not list the result card although it is on screen. Compare the
 # page, the engine's accessibility tree and what Android reports for it.
-adb logcat -c
+mark
 snap "search results"
 python3 -c 'import websocket' 2>/dev/null || pip install -q --break-system-packages websocket-client >/dev/null 2>&1
 CARD="$(python3 "$HERE/card-evidence.py" "$(adb shell pidof $PKG)" 2>&1 | tail -n 12)"
-ANDROID="$(adb logcat -d -s AccessibilityNodeInfoDumper | grep -E 'Skipping|Null child' | cut -c1-700)"
+ANDROID="$(since -s AccessibilityNodeInfoDumper | grep -E 'Skipping|Null child' | cut -c1-700)"
 printf '%s\n--- uiautomator\n%s\n' "$CARD" "$ANDROID" > "$OUT/card-evidence.txt"
 report notice "Result card" "$CARD
 --- uiautomator lists the card: $(nodes | grep -c 'نسخة') node(s); children it left out:
@@ -50,9 +50,9 @@ for other in $(adb shell cmd package query-activities --brief -a android.intent.
   -c android.intent.category.DEFAULT -d content://x/y -t application/pdf | grep / | cut -d/ -f1 | sort -u); do
   adb shell pm disable-user --user 0 "$other" >/dev/null
 done
-adb logcat -c
+mark
 tap_result || fail "cannot find the result to tap"
-wait_log 'KensakuOpen.*error=no-app' 15 || fail "expected no-app, got: $(adb logcat -d -s KensakuOpen | tail -n 3)"
+wait_log 'KensakuOpen.*error=no-app' 15 || fail "expected no-app, got: $(since -s KensakuOpen | tail -n 3)"
 wait_text 'No app on this device can open this file' 10 || fail "no message shown to the user"
 snap "no viewer message"
 GONE=""
@@ -65,12 +65,12 @@ done
 STEP="tap with a viewer"
 bash "$HERE/test-viewer/build.sh" "$TMP/viewer.apk" || fail "test viewer does not build"
 adb install -r "$TMP/viewer.apk" || fail "test viewer does not install"
-adb logcat -c
+mark
 tap_result || fail "cannot find the result to tap"
 wait_log "$FIXTURE_READ" 20 ||
-  fail "the viewer did not get the file: $(adb logcat -d -s KensakuViewer KensakuOpen | tail -n 4)"
+  fail "the viewer did not get the file: $(since -s KensakuViewer KensakuOpen | tail -n 4)"
 snap "tap opened PDF"
-OPENED="$(adb logcat -d -s KensakuViewer | tail -n 1)"
+OPENED="$(since -s KensakuViewer | tail -n 1)"
 
 report notice "Tapping a result opens it" "$OPENED"
 

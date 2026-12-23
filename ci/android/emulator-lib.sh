@@ -22,6 +22,33 @@ STEP="setup"
 SNAPS=0
 mkdir -p "$OUT"
 
+# A dropped connection makes adb print nothing, which the checks would read as
+# "the app is not running". Note the drop, reconnect and repeat the command.
+adb() {
+  local err code
+  err="$(mktemp)"
+  command adb "$@" 2> "$err"
+  code=$?
+  if [ $code -ne 0 ] && grep -qE '^(adb|error): .*(device|closed|connect|protocol)' "$err"; then
+    echo "$(date -u +%T) [$STEP] adb $(printf "%s " "$@" | cut -c1-80): $(head -n 1 "$err")" >> "$OUT/adb-drops.txt"
+    command adb wait-for-device
+    sleep 1
+    command adb "$@" 2> "$err"
+    code=$?
+  fi
+  cat "$err" >&2
+  rm -f "$err"
+  return $code
+}
+
+# The device log is never cleared: `mark` starts a new section, `since` prints it.
+SINCE=0.000
+mark() {
+  SINCE="$(adb shell date +%s.%N | tr -d '\r' | grep -oE '^[0-9]+\.[0-9]{3}')" ||
+    SINCE="$(adb shell date +%s | tr -d '\r').000"
+}
+since() { adb logcat -t "$SINCE" "$@"; }
+
 escape() { sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\r//g;s/\n/%0A/g'; }
 # GitHub cuts an annotation at 4096 bytes, line breaks included.
 report() { echo "::$1 title=$2::$(printf '%s' "$3" | head -c 3900 | escape)"; }
@@ -47,8 +74,12 @@ fail() {
   report error "Failed: $STEP" "$1
 --- focus
 $(adb shell dumpsys window | grep mCurrentFocus)
---- last exit
-$(adb shell dumpsys activity exit-info $PKG | grep -m1 -A3 'reason=' | cut -c1-300)
+--- how the app exited, latest first
+$(adb shell dumpsys activity exit-info $PKG | grep -E 'timestamp=|process=|description=' |
+  paste -d' ' - - - | tr -s ' ' | grep "process=$PKG " | head -n 4 | cut -c1-330)
+--- running: $(adb shell pidof $PKG); adb drops: $(cat "$OUT/adb-drops.txt" 2>/dev/null | tail -n 3)
+--- milestones
+$(timings)
 --- screen
 $(nodes | grep -vE '^(View|FrameLayout|LinearLayout) [^ ]+ $' | head -c 2000)"
   exit 1
@@ -78,7 +109,7 @@ wait_text() {
 wait_log() {
   local deadline=$((SECONDS + $2))
   while [ $SECONDS -lt $deadline ]; do
-    if adb logcat -d | grep -qE "$1"; then return 0; fi
+    if since | grep -qE "$1"; then return 0; fi
     sleep 1
   done
   return 1
@@ -133,13 +164,13 @@ for n in ET.fromstring(raw[raw.index("<?xml"):]).iter("node"):
 }
 
 launch() {
-  adb logcat -c
+  mark
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $ACTIVITY
 }
 
 # Milestones of the last launch, in ms since Android started the activity.
 timings() {
-  adb logcat -d -v epoch | python3 -c '
+  since -v epoch | python3 -c '
 import re, sys
 start = None
 for line in sys.stdin:
@@ -180,11 +211,7 @@ adb root >/dev/null
 sleep 2
 adb wait-for-device
 adb logcat -G 8M
-adb logcat -c
-# Runs alongside the steps, which clear the device's own log as they go.
-adb logcat -v threadtime > "$OUT/logcat.txt" 2>/dev/null &
-LOGCAT=$!
-trap 'kill $LOGCAT 2>/dev/null' EXIT
+trap 'adb logcat -d -v threadtime > "$OUT/logcat.txt"' EXIT
 
 APK="$(find apk -name '*x86_64*.apk' | head -1)"
 APK="${APK:-$(find apk -name '*.apk' | head -1)}"

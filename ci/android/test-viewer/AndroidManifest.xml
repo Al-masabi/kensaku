@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Test-only PDF viewer for emulator-smoke.sh. Never shipped. -->
+<!-- Test-only PDF viewer for the emulator tests. Never shipped. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.gochi.kensaku.testviewer">
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />

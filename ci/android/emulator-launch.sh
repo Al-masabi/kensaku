@@ -71,6 +71,7 @@ snap "cold relaunch"
 # --- 4. Back, then launch into the live process ----------------------------
 STEP="back then relaunch"
 PID="$(adb shell pidof $PKG)"
+[ -n "$PID" ] || fail "the app closed by itself after the cold relaunch"
 # `finish` is what Back does before Android 12 and what the system does to a
 # background activity; `am` cannot finish one, so ask the test hook to.
 adb shell am start -n $PKG/.mob.OpenProbeActivity -e mode finish-main >/dev/null
@@ -85,11 +86,11 @@ snap "relaunch live process"
 STEP="open a PDF"
 bash "$HERE/test-viewer/build.sh" "$TMP/viewer.apk" || fail "test viewer does not build"
 adb install -r "$TMP/viewer.apk" || fail "test viewer does not install"
-adb logcat -c
+mark
 adb shell "am start -n $PKG/.mob.OpenProbeActivity -e mode view -e path '/storage/emulated/0/Download/$FIXTURE'" >/dev/null
 wait_log "$FIXTURE_READ" 20 ||
-  fail "the viewer did not get the file: $(adb logcat -d -s KensakuViewer KensakuOpen | tail -n 4)"
-OPENED="$(adb logcat -d -s KensakuViewer | tail -n 1)"
+  fail "the viewer did not get the file: $(since -s KensakuViewer KensakuOpen | tail -n 4)"
+OPENED="$(since -s KensakuViewer | tail -n 1)"
 snap "PDF opened"
 
 # --- 6. show in folder -----------------------------------------------------
