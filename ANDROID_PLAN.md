@@ -333,15 +333,19 @@ The seven reported bugs were fixed as follows (no Phase 3 work in this round):
    desktop updater can never run on Android (APK updates by sideloading).
 5. **"4 issues" pill** — it is the Doctor warn+fail count (see the Arabic
    report for the enumerated checks).
-6. **Emulator test in android.yml** — `emulator` job (x86_64 APK, Android 15).
-   Every launch check reads text out of the web page, since the freeze kept a
-   live process with an empty window: fresh install, update from an old data
-   folder, relaunch with a saved "launcher" config, cold relaunch, relaunch into
-   the live process, search and tap an Arabic-named PDF without and with a
-   viewer (a separate app that must read the bytes), show in folder, Play
-   services restart. The API 34 image is not used: its WebView 113 leaks a hold
-   on the Play services font provider, so Android kills any app using it when
-   they restart (fixed in WebView 116, chromium 498fed5c48).
+6. **Emulator tests in android.yml** (x86_64 APK, Android 15). Checks read text
+   out of the web page, since the freeze kept a live process with an empty
+   window. Both jobs upload screenshots, UI dumps and logcat as artifacts.
+   - `emulator` (required, `emulator-launch.sh`): fresh install, update from an
+     old data folder, relaunch with a saved "launcher" config, cold relaunch,
+     relaunch into the live process, an Arabic-named PDF opened by a separate
+     app that must read the bytes, show in folder, Play services restart.
+   - `emulator-ui` (not required, `emulator-ui.sh`): search, tap the result
+     without and with a viewer, health page. `uiautomator` does not list the
+     result card, so it is tapped by position.
+   - The API 34 image is not used: its WebView 113 leaks a hold on the Play
+     services font provider, so Android kills any app using it when they restart
+     (fixed in WebView 116, chromium 498fed5c48).
 7. **File open broken** — `FileShareProvider` (read-only ContentProvider,
    `/storage` + own data dir only) turns paths into `content://` URIs;
    `FileOpener`/`StoragePlugin.openFile`/`showInFolder` send ACTION_VIEW +
