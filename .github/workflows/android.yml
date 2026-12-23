@@ -125,11 +125,15 @@ jobs:
 
       - name: Compare APK signing certificates
         run: |
+          set -euxo pipefail
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print
           DEBUG_APK="$(find src-tauri/gen/android/app/build/outputs/apk -path '*/debug/*.apk' | head -n 1)"
           RELEASE_APK="$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' | head -n 1)"
           test -n "$DEBUG_APK" && test -n "$RELEASE_APK"
-          DEBUG_CERT="$(apksigner verify --print-certs "$DEBUG_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
-          RELEASE_CERT="$(apksigner verify --print-certs "$RELEASE_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          DEBUG_CERT="$("$APKSIGNER" verify --print-certs "$DEBUG_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          RELEASE_CERT="$("$APKSIGNER" verify --print-certs "$RELEASE_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
           echo "Debug SHA-256:   $DEBUG_CERT"
           echo "Release SHA-256: $RELEASE_CERT"
           test -n "$DEBUG_CERT" && test "$DEBUG_CERT" = "$RELEASE_CERT"
