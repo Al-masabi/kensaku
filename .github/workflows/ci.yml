@@ -67,7 +67,7 @@ jobs:
           cache-on-failure: true
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - run: bash ci/cargo-test.sh --locked --manifest-path src-tauri/Cargo.toml --all-targets
-      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: bash ci/cargo-test.sh clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   # The CLI is a separate workspace with its own lockfile and is only built at
   # release time. Without this job a stale cli/Cargo.lock (or an API break in
