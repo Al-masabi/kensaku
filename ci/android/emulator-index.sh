@@ -13,6 +13,7 @@ DOCS=/sdcard/Documents
 FIXTURES=src-tauri/tests/fixtures/documents
 
 APK="$(find apk -name '*x86_64*.apk' | head -1)"
+APK="${APK:-$(find apk -name '*.apk' | head -1)}"
 [ -n "$APK" ] || fail "x86_64 APK artifact is missing"
 adb install -r "$APK" || fail "the APK does not install"
 

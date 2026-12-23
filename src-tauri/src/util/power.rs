@@ -77,7 +77,12 @@ pub fn on_battery() -> bool {
     unsafe { IOPSGetTimeRemainingEstimate() >= 0.0 }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", windows)))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    windows
+)))]
 pub fn on_battery() -> bool {
     false
 }
