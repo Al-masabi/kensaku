@@ -136,11 +136,26 @@ jobs:
           RELEASE_CERT="$("$APKSIGNER" verify --print-certs "$RELEASE_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
           echo "Debug SHA-256:   $DEBUG_CERT"
           echo "Release SHA-256: $RELEASE_CERT"
+          {
+            echo '## APK signing certificate check'
+            echo "- Debug arm64 SHA-256: \`$DEBUG_CERT\`"
+            echo "- Release arm64 SHA-256: \`$RELEASE_CERT\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           test -n "$DEBUG_CERT" && test "$DEBUG_CERT" = "$RELEASE_CERT"
 
       # The emulator runs an x86_64 system image (an arm64 APK cannot install
       # on it), so build the same debug sources for x86_64 and upload them
       # for the smoke-test job below.
+      - name: Build release APK (x86_64, emulator install-over test)
+        run: bash ci/android/build-release-apk.sh x86_64
+
+      - name: Upload release APK artifact (x86_64)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-apk-release-x86_64
+          path: src-tauri/gen/android/app/build/outputs/apk/**/release/*.apk
+          if-no-files-found: error
+
       - name: Build debug APK (x86_64, emulator only)
         run: bash ci/android/build-apk.sh x86_64
 
@@ -219,6 +234,12 @@ jobs:
         with:
           name: android-apk-debug-x86_64
           path: apk
+
+      - name: Download x86_64 release APK for upgrade test
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-apk-release-x86_64
+          path: release-apk
 
       - name: Run on the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0

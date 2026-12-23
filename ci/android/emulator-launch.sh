@@ -77,7 +77,7 @@ PID="$(adb shell pidof $PKG)"
 adb shell am start -n $PKG/.mob.OpenProbeActivity -e mode finish-main >/dev/null
 sleep 3
 launch
-wait_log 'boot: home shown' 30 || fail "blank screen after relaunching into pid $PID"
+wait_text 'Recent|Search|Settings' 30 || fail "blank screen after relaunching into pid $PID"
 [ "$(adb shell pidof $PKG)" = "$PID" ] || fail "the process restarted, so the case was not exercised"
 report notice "Boot: relaunch into a live process" "$(timings)"
 snap "relaunch live process"

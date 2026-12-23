@@ -12,9 +12,9 @@ python3 -c 'import websocket' 2>/dev/null ||
 DOCS=/sdcard/Documents
 FIXTURES=src-tauri/tests/fixtures/documents
 
-APK="$(find apk -name '*x86_64*.apk' | head -1)"
-APK="${APK:-$(find apk -name '*.apk' | head -1)}"
-[ -n "$APK" ] || fail "x86_64 APK artifact is missing"
+APK_DIR="${GITHUB_WORKSPACE:-$PWD}/apk"
+APK="$(find "$APK_DIR" -name '*x86_64*.apk' -o -name '*.apk' 2>/dev/null | head -1)"
+[ -n "$APK" ] || fail "x86_64 APK artifact is missing under $APK_DIR (cwd=$PWD; files=$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -name '*.apk' 2>/dev/null | tr '\n' ' '))"
 adb install -r "$APK" || fail "the APK does not install"
 
 # stdin is closed so that adb does not eat the list of queries below.
@@ -50,6 +50,18 @@ put_data "$TMP/config-all.json" config.json || fail "cannot seed the config"
 launch
 wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 wait_log 'boot: background scan finished' 120 || fail "the first scan did not finish"
+
+STEP="release install-over preserves app data"
+printf 'upgrade-marker-keeps-data\n' > "$TMP/upgrade-marker.txt"
+put_data "$TMP/upgrade-marker.txt" upgrade-marker.txt || fail "cannot seed the upgrade marker"
+adb shell am force-stop "$PKG"
+RELEASE_APK="$(find "${GITHUB_WORKSPACE:-$PWD}/release-apk" -type f -name '*.apk' | head -1)"
+[ -n "$RELEASE_APK" ] || fail "x86_64 release APK artifact is missing"
+adb install -r "$RELEASE_APK" || fail "release APK did not install over debug"
+MARKER="$(adb shell run-as "$PKG" cat files/kensaku/upgrade-marker.txt 2>/dev/null | tr -d '\r')"
+[ "$MARKER" = "upgrade-marker-keeps-data" ] || fail "release upgrade lost app data: [$MARKER]"
+launch
+wait_log '\[boot\] UI ready' 60 || fail "release APK did not launch"
 
 STEP="content search"
 BAD=""

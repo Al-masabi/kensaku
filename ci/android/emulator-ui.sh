@@ -7,8 +7,9 @@
 #   4. the health page names what the "issues" count stands for.
 source "$(dirname "$0")/emulator-lib.sh"
 
-APK="$(find apk -name '*x86_64*.apk' | head -1)"
-[ -n "$APK" ] || fail "x86_64 APK artifact is missing"
+APK_DIR="${GITHUB_WORKSPACE:-$PWD}/apk"
+APK="$(find "$APK_DIR" -name '*x86_64*.apk' -o -name '*.apk' 2>/dev/null | head -1)"
+[ -n "$APK" ] || fail "x86_64 APK artifact is missing under $APK_DIR (cwd=$PWD; files=$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -name '*.apk' 2>/dev/null | tr '\n' ' '))"
 adb install -r "$APK" || fail "the APK does not install"
 
 STEP="start with an index"
