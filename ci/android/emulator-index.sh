@@ -12,6 +12,10 @@ python3 -c 'import websocket' 2>/dev/null ||
 DOCS=/sdcard/Documents
 FIXTURES=src-tauri/tests/fixtures/documents
 
+APK="$(find apk -name '*x86_64*.apk' | head -1)"
+[ -n "$APK" ] || fail "x86_64 APK artifact is missing"
+adb install -r "$APK" || fail "the APK does not install"
+
 # stdin is closed so that adb does not eat the list of queries below.
 found() { python3 "$HERE/search.py" "$(adb shell pidof $PKG)" "$@" 2>&1; } </dev/null
 
@@ -43,7 +47,7 @@ sed 's#/storage/emulated/0/Download#/storage/emulated/0#; s#"theme"#"semantic_en
   "$TMP/config.json" > "$TMP/config-all.json"
 put_data "$TMP/config-all.json" config.json || fail "cannot seed the config"
 launch
-wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 wait_log 'boot: background scan finished' 120 || fail "the first scan did not finish"
 
 STEP="content search"
@@ -111,7 +115,7 @@ adb shell am force-stop $PKG
 sleep 2
 change shut
 launch
-wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 check shut
 report notice "Changes while the app was closed" "$LOG"
 snap "after closed changes"

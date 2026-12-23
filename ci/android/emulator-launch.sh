@@ -15,7 +15,7 @@ source "$(dirname "$0")/emulator-lib.sh"
 # --- 1. fresh install ------------------------------------------------------
 STEP="first launch"
 launch
-wait_log '\[boot\] UI ready' 60 || fail "the web UI never became ready"
+wait_log 'boot: home shown' 60 || fail "the web UI never became ready"
 wait_text 'Kensaku|Continue|Next|Welcome' 20 || fail "no setup text on screen"
 FIRST="$(timings)"
 report notice "Boot: fresh install" "$FIRST"
@@ -34,7 +34,7 @@ adb push "$TMP/config.json" $OLD/files/kensaku/config.json || fail "cannot seed 
 adb shell chown -R "$(adb shell stat -c %u /data/data/$PKG | tr -d '\r')" $OLD
 adb shell chmod -R a+rwX $OLD
 launch
-wait_log '\[boot\] UI ready' 60 || fail "blank screen after the update"
+wait_log 'boot: home shown' 60 || fail "blank screen after the update"
 wait_text '^[1-9][0-9]* files?$' 60 || fail "the old settings were lost or nothing was indexed:
 $(adb shell "ls -la $CFGDIR $OLD/files/kensaku")"
 report notice "Update" "$(adb shell "ls $CFGDIR $OLD/files/kensaku")"
@@ -47,7 +47,7 @@ STEP="relaunch with a launcher config"
 put_data "$TMP/config.json" config.json || fail "cannot seed the config"
 put_models
 launch
-wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 adb shell cat $CFGDIR/config.json | tr -d ' \r\n' | grep -q '"app_mode":"app"' ||
   fail "launcher mode was not rewritten: $(adb shell cat $CFGDIR/config.json | head -c 600)"
 adb shell cat $CFGDIR/config.json | tr -d ' \r\n' | grep -q '"auto_update":false' ||
@@ -64,7 +64,7 @@ STEP="cold relaunch with an index"
 adb shell am force-stop $PKG
 sleep 2
 launch
-wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 report notice "Boot: cold relaunch (index + model)" "$(timings)"
 snap "cold relaunch"
 
@@ -77,7 +77,7 @@ PID="$(adb shell pidof $PKG)"
 adb shell am start -n $PKG/.mob.OpenProbeActivity -e mode finish-main >/dev/null
 sleep 3
 launch
-wait_log '\[boot\] UI ready' 30 || fail "blank screen after relaunching into pid $PID"
+wait_log 'boot: home shown' 30 || fail "blank screen after relaunching into pid $PID"
 [ "$(adb shell pidof $PKG)" = "$PID" ] || fail "the process restarted, so the case was not exercised"
 report notice "Boot: relaunch into a live process" "$(timings)"
 snap "relaunch live process"
@@ -116,7 +116,7 @@ snap "show in folder"
 STEP="Play services restart"
 adb shell am force-stop $PKG
 launch
-wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 sleep 5
 PID="$(adb shell pidof $PKG)"
 GMS="$(adb shell pidof com.google.android.gms.persistent)"

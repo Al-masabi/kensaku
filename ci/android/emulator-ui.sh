@@ -7,11 +7,15 @@
 #   4. the health page names what the "issues" count stands for.
 source "$(dirname "$0")/emulator-lib.sh"
 
+APK="$(find apk -name '*x86_64*.apk' | head -1)"
+[ -n "$APK" ] || fail "x86_64 APK artifact is missing"
+adb install -r "$APK" || fail "the APK does not install"
+
 STEP="start with an index"
 put_data "$TMP/config.json" config.json || fail "cannot seed the config"
 put_models
 launch
-wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 wait_text '^[1-9][0-9]* files?$' 60 || fail "nothing was indexed"
 sleep 5
 
@@ -77,7 +81,7 @@ health() {
   adb shell am force-stop $PKG
   sleep 1
   launch >/dev/null
-  wait_log '\[boot\] UI ready' 30
+  wait_log 'boot: home shown' 30
   sleep 5
   tap_text '[0-9]+ (health )?issue' || { report notice "Health: $1" "no issues shown"; return; }
   sleep 3
