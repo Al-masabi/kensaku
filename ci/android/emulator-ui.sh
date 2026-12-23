@@ -15,10 +15,11 @@ sleep 2
 adb wait-for-device
 adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>/dev/null || true
 adb install -r "$APK" || fail "the APK does not install: $APK"
+adb shell pm clear "$PKG" >/dev/null
 adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow
 
 STEP="start with an index"
-put_data "$TMP/config.json" config.json || fail "cannot seed the config"
+put_data "$TMP/config.json" config.json || fail "cannot seed the config: $PUT_DATA_ERROR"
 put_models
 launch
 wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"

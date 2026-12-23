@@ -20,6 +20,7 @@ sleep 2
 adb wait-for-device
 adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>/dev/null || true
 adb install -r "$APK" || fail "the APK does not install: $APK"
+adb shell pm clear "$PKG" >/dev/null
 adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow
 
 # stdin is closed so that adb does not eat the list of queries below.
@@ -51,7 +52,7 @@ done
 # Search by meaning is off: it adds similar files, and this checks exact words.
 sed 's#/storage/emulated/0/Download#/storage/emulated/0#; s#"theme"#"semantic_enabled": false, "theme"#' \
   "$TMP/config.json" > "$TMP/config-all.json"
-put_data "$TMP/config-all.json" config.json || fail "cannot seed the config"
+put_data "$TMP/config-all.json" config.json || fail "cannot seed the config: $PUT_DATA_ERROR"
 launch
 wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 wait_log 'boot: background scan finished' 120 || fail "the first scan did not finish"
@@ -66,7 +67,7 @@ adb install -r "$RELEASE_APK" || fail "release APK did not install over debug"
 MARKER="$(adb shell cat "/data/user/0/$PKG/files/kensaku/upgrade-marker.txt" 2>/dev/null | tr -d '\r')"
 [ "$MARKER" = "upgrade-marker-keeps-data" ] || fail "release upgrade lost app data: [$MARKER]"
 launch
-wait_log '\[boot\] UI ready' 60 || fail "release APK did not launch"
+wait_text 'Recent|Search|Settings' 60 || fail "release APK did not launch"
 tap_text 'widget\.(EditText|AutoCompleteTextView)' || fail "release APK search field is unavailable"
 adb shell input text reimbursement
 wait_text '^1 result$' 30 || fail "release APK did not search indexed document content"
@@ -99,6 +100,24 @@ report notice "Content search" "$LOG"
 snap "content search"
 [ -z "$BAD" ] || fail "some files are not found by their content:
 $LOG"
+
+STEP="WorkManager indexes while the app process is closed"
+adb shell am start -n "$PKG/.mob.OpenProbeActivity" -e mode schedule-index >/dev/null ||
+  fail "could not schedule the deterministic background-index work"
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell am kill "$PKG"
+sleep 2
+[ -z "$(adb shell pidof "$PKG" | tr -d '\r')" ] || fail "the app process did not stop before the background work"
+printf 'background-work-close-token\n' > "$TMP/background-work.txt"
+adb push "$TMP/background-work.txt" "$DOCS/background-work.txt" >/dev/null ||
+  fail "could not add the closed-app indexing fixture"
+wait_log 'KensakuIndexWork.*background reconcile completed' 150 ||
+  fail "WorkManager did not complete the closed-app Rust index scan"
+launch
+wait_log '\[boot\] UI ready' 60 || fail "app did not reopen after the WorkManager scan"
+expect background-work-close-token background-work.txt 60 ||
+  fail "content written while the app process was closed was not searchable"
 
 # prepare, change, check <tag>: one new, one renamed and one deleted file. Words, not names,
 # are searched, so a hit means the content was read.

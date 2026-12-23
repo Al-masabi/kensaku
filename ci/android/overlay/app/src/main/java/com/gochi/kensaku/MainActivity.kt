@@ -1,6 +1,10 @@
 package com.gochi.kensaku
 
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -15,6 +19,7 @@ import android.widget.ProgressBar
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.gochi.kensaku.mob.AppTheme
+import com.gochi.kensaku.mob.IndexWork
 
 /**
  * Replaces the template activity to cover two gaps:
@@ -29,6 +34,16 @@ import com.gochi.kensaku.mob.AppTheme
  */
 class MainActivity : TauriActivity() {
 
+  private val batteryReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: android.content.Context?, intent: Intent?) {
+      if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
+      val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+      val onBattery = status != BatteryManager.BATTERY_STATUS_CHARGING &&
+        status != BatteryManager.BATTERY_STATUS_FULL
+      Os.setenv("KENSAKU_ANDROID_ON_BATTERY", onBattery.toString(), true)
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     Log.i("KensakuBoot", "activity created")
     exportLaunchTimes()
@@ -38,6 +53,14 @@ class MainActivity : TauriActivity() {
     Os.setenv("KENSAKU_ANDROID_FILES_DIR", filesDir.path, true)
     getExternalFilesDir(null)?.let { Os.setenv("KENSAKU_ANDROID_EXTERNAL_DIR", it.path, true) }
     super.onCreate(savedInstanceState)
+    val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    val initialBattery = if (Build.VERSION.SDK_INT >= 33) {
+      registerReceiver(batteryReceiver, batteryFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+    } else {
+      registerReceiver(batteryReceiver, batteryFilter)
+    }
+    batteryReceiver.onReceive(this, initialBattery)
+    IndexWork.schedule(applicationContext)
     setContentView(loadingView())
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
       val bars = insets.getInsets(
@@ -61,6 +84,11 @@ class MainActivity : TauriActivity() {
     val start = if (now - requested in 0..30_000) requested else now
     Os.setenv("KENSAKU_ANDROID_START_MS", start.toString(), true)
     Os.setenv("KENSAKU_ANDROID_ACTIVITY_MS", now.toString(), true)
+  }
+
+  override fun onDestroy() {
+    runCatching { unregisterReceiver(batteryReceiver) }
+    super.onDestroy()
   }
 
   override fun onWebViewCreate(webView: WebView) {

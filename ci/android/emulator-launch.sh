@@ -44,7 +44,7 @@ adb shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
 
 # --- 3. relaunch with a saved launcher config ------------------------------
 STEP="relaunch with a launcher config"
-put_data "$TMP/config.json" config.json || fail "cannot seed the config"
+put_data "$TMP/config.json" config.json || fail "cannot seed the config: $PUT_DATA_ERROR"
 put_models
 launch
 wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"

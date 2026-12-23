@@ -3012,6 +3012,7 @@ dependencies = [
  "image",
  "interprocess",
  "jwalk",
+ "jni 0.21.1",
  "libc",
  "log",
  "lopdf",

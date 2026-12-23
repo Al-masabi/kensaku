@@ -147,9 +147,19 @@ for node in ET.fromstring(raw[raw.index("<?xml"):]).iter("node"):
 
 # put_data <local file> <path under the data dir>: written as the app's own
 # user, so ownership and SELinux labels match what the app creates itself.
+PUT_DATA_ERROR=""
 put_data() {
-  adb push "$1" /data/local/tmp/put >/dev/null &&
-    adb shell "cat /data/local/tmp/put | run-as $PKG sh -c 'mkdir -p files/kensaku/models && cat > files/kensaku/$2'"
+  PUT_DATA_ERROR=""
+  adb push "$1" /data/local/tmp/put >/dev/null || {
+    PUT_DATA_ERROR="adb push failed for $1"
+    return 1
+  }
+  local output
+  if output="$(adb shell "cat /data/local/tmp/put | run-as $PKG sh -c 'mkdir -p files/kensaku/models && cat > files/kensaku/$2'" 2>&1)"; then
+    return 0
+  fi
+  PUT_DATA_ERROR="$output"
+  return 1
 }
 
 # One line per node: short class, bounds, text or description.

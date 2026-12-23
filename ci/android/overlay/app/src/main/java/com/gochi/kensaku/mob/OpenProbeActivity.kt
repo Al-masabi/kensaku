@@ -25,6 +25,10 @@ class OpenProbeActivity : Activity() {
             val path = intent?.getStringExtra("path")
             val mode = intent?.getStringExtra("mode") ?: "view"
             val err = when {
+                mode == "schedule-index" -> {
+                    IndexWork.enqueueTest(this)
+                    null
+                }
                 mode == "finish-main" -> {
                     PluginManager.activity?.finish()
                     null

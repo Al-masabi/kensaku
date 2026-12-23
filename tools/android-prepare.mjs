@@ -126,6 +126,29 @@ if (!manifest.includes("com.gochi.kensaku.mob.FileShareProvider")) {
   console.log("[android-prepare] registered FileShareProvider");
 }
 // Debug-only open probe for the emulator smoke test (inert on release builds).
+// WorkManager's foreground worker is a long-running data-sync operation on
+// Android 10+, with a visible ongoing notification while Rust reconciles.
+for (const permission of [
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+]) {
+  if (!manifest.includes(`android:name="${permission}"`)) {
+    manifest = manifest.replace(
+      '    <uses-permission android:name="android.permission.INTERNET" />',
+      `    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="${permission}" />`,
+    );
+  }
+}
+if (!manifest.includes("xmlns:tools=")) {
+  manifest = manifest.replace("<manifest", '<manifest xmlns:tools="http://schemas.android.com/tools"');
+}
+if (!manifest.includes("androidx.work.impl.foreground.SystemForegroundService")) {
+  const foregroundService =
+    '    <service android:name="androidx.work.impl.foreground.SystemForegroundService"' +
+    ' android:foregroundServiceType="dataSync" tools:node="merge" />';
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${foregroundService}`);
+}
+
 if (!manifest.includes("com.gochi.kensaku.mob.OpenProbeActivity")) {
   const probe =
     '    <activity android:name="com.gochi.kensaku.mob.OpenProbeActivity"' +
