@@ -78,6 +78,10 @@ $(adb shell dumpsys window | grep mCurrentFocus)
 $(adb shell dumpsys activity exit-info $PKG | grep -E 'timestamp=|process=|description=' |
   paste -d' ' - - - | tr -s ' ' | grep "process=$PKG " | head -n 4 | cut -c1-330)
 --- running: $(adb shell pidof $PKG); adb drops: $(cat "$OUT/adb-drops.txt" 2>/dev/null | tail -n 3)
+--- Android crash buffer
+$(adb logcat -d -b crash -t 80 | tail -n 35)
+--- runtime exceptions
+$(adb logcat -d -t 250 -s AndroidRuntime:E System.err:E | tail -n 45)
 --- milestones
 $(timings)
 --- screen
