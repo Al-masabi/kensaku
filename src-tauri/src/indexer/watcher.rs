@@ -426,7 +426,7 @@ fn watch_tree(watcher: &mut impl Watcher, dir: &Path, skipped: &mut usize) -> no
         Ok(()) => return Ok(()),
         Err(error) => error,
     };
-    let failed_below = cfg!(target_os = "linux")
+    let failed_below = cfg!(any(target_os = "linux", target_os = "android"))
         && !matches!(error.kind, notify::ErrorKind::MaxFilesWatch)
         && !error.paths.is_empty()
         && error.paths.iter().all(|path| path != dir);
