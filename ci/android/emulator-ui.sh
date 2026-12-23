@@ -11,8 +11,11 @@ APK_DIR="${GITHUB_WORKSPACE:-$PWD}/apk"
 APK="$(find "$APK_DIR" -type f -name '*.apk' 2>/dev/null | head -1)"
 [ -n "$APK" ] || fail "x86_64 APK artifact is missing under $APK_DIR (cwd=$PWD; files=$(find "$GITHUB_WORKSPACE" -maxdepth 5 -type f -name '*.apk' 2>/dev/null | tr '\n' ' '))"
 adb root >/dev/null || fail "cannot restart adb as root"
+sleep 2
 adb wait-for-device
+adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>/dev/null || true
 adb install -r "$APK" || fail "the APK does not install: $APK"
+adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow
 
 STEP="start with an index"
 put_data "$TMP/config.json" config.json || fail "cannot seed the config"

@@ -16,8 +16,11 @@ APK_DIR="${GITHUB_WORKSPACE:-$PWD}/apk"
 APK="$(find "$APK_DIR" -type f -name '*.apk' 2>/dev/null | head -1)"
 [ -n "$APK" ] || fail "x86_64 APK artifact is missing under $APK_DIR (cwd=$PWD; files=$(find "$GITHUB_WORKSPACE" -maxdepth 5 -type f -name '*.apk' 2>/dev/null | tr '\n' ' '))"
 adb root >/dev/null || fail "cannot restart adb as root"
+sleep 2
 adb wait-for-device
+adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>/dev/null || true
 adb install -r "$APK" || fail "the APK does not install: $APK"
+adb shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow
 
 # stdin is closed so that adb does not eat the list of queries below.
 found() { python3 "$HERE/search.py" "$(adb shell pidof $PKG)" "$@" 2>&1; } </dev/null
@@ -60,10 +63,20 @@ adb shell am force-stop "$PKG"
 RELEASE_APK="$(find "${GITHUB_WORKSPACE:-$PWD}/release-apk" -type f -name '*.apk' | head -1)"
 [ -n "$RELEASE_APK" ] || fail "x86_64 release APK artifact is missing"
 adb install -r "$RELEASE_APK" || fail "release APK did not install over debug"
-MARKER="$(adb shell run-as "$PKG" cat files/kensaku/upgrade-marker.txt 2>/dev/null | tr -d '\r')"
+MARKER="$(adb shell cat "/data/user/0/$PKG/files/kensaku/upgrade-marker.txt" 2>/dev/null | tr -d '\r')"
 [ "$MARKER" = "upgrade-marker-keeps-data" ] || fail "release upgrade lost app data: [$MARKER]"
 launch
 wait_log '\[boot\] UI ready' 60 || fail "release APK did not launch"
+tap_text 'widget\.(EditText|AutoCompleteTextView)' || fail "release APK search field is unavailable"
+adb shell input text reimbursement
+wait_text '^1 result$' 30 || fail "release APK did not search indexed document content"
+
+# Restore the debuggable build only for the DevTools-backed detailed assertions
+# below; update installs must retain the same private data in both directions.
+adb shell am force-stop "$PKG"
+adb install -r "$APK" || fail "debug APK did not reinstall after release search"
+launch
+wait_log '\[boot\] UI ready' 60 || fail "debug APK did not relaunch after release test"
 
 STEP="content search"
 BAD=""
