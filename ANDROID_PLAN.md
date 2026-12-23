@@ -384,7 +384,8 @@ Not done:
 - **Nothing is indexed while the app is closed.** Changes are picked up when it
   is opened again. The foreground service and the WorkManager job (#43, #47)
   are still to be written.
-- Battery pacing through BatteryManager (#44, #45).
+- Android battery pacing is not yet complete: generic sysfs/load probes are now enabled for Android in `util/power.rs`, but they are not BatteryManager-backed and have not been verified on device. Implement BatteryManager integration (#44, #45).
+- A signed optimized arm64 release APK build has been added alongside debug, using the fixed debug signing identity for install-over continuity; CI/device verification is pending.
 - Arabic spelling variants (أ/ا, ة/ه, diacritics) must match exactly until
   Phase 8 (#101).
 - **TalkBack:** check on a phone that it reads the result cards. Android's

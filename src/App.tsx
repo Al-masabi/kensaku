@@ -339,7 +339,11 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (isSetupComplete) loadHome();
+    if (!isSetupComplete) return;
+    // Paint the search surface first. Home metadata can materialize every
+    // indexed record; do that only after the first frame (and during idle time).
+    const handle = window.setTimeout(() => loadHome(), 0);
+    return () => window.clearTimeout(handle);
   }, [isSetupComplete, loadHome, indexingStatus?.is_indexing]);
 
   /* ---------------- indexing status (events, not polling) ---------------- */

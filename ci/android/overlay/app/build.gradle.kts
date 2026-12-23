@@ -45,6 +45,10 @@ android {
             optimization {
                enable = true
             }
+            // Match the fixed sideload identity used by debug builds. This is
+            // intentionally a development-grade key; its purpose is upgrade
+            // continuity for the existing phone installation.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 *fileTree(".") {
                   include("**/*.pro")

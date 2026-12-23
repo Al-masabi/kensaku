@@ -10,7 +10,7 @@ pub fn should_pace(crawl_mode: CrawlMode) -> bool {
     crawl_mode == CrawlMode::Eco && (on_battery() || heavy_load())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn on_battery() -> bool {
     use std::fs;
 
@@ -77,12 +77,12 @@ pub fn on_battery() -> bool {
     unsafe { IOPSGetTimeRemainingEstimate() >= 0.0 }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", windows)))]
 pub fn on_battery() -> bool {
     false
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn heavy_load() -> bool {
     use std::fs;
     let Ok(s) = fs::read_to_string("/proc/loadavg") else {
@@ -117,7 +117,7 @@ pub fn heavy_load() -> bool {
     averages[0] > cpus as f64 * 0.8
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
 pub fn heavy_load() -> bool {
     false
 }

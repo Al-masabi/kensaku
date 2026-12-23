@@ -112,6 +112,28 @@ jobs:
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
+      # User-facing arm64 release, signed by the same fixed identity.
+      - name: Build release APK (arm64)
+        run: bash ci/android/build-release-apk.sh
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-apk-release-arm64
+          path: src-tauri/gen/android/app/build/outputs/apk/**/release/*.apk
+          if-no-files-found: error
+
+      - name: Compare APK signing certificates
+        run: |
+          DEBUG_APK="$(find src-tauri/gen/android/app/build/outputs/apk -path '*/debug/*.apk' | head -n 1)"
+          RELEASE_APK="$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' | head -n 1)"
+          test -n "$DEBUG_APK" && test -n "$RELEASE_APK"
+          DEBUG_CERT="$(apksigner verify --print-certs "$DEBUG_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          RELEASE_CERT="$(apksigner verify --print-certs "$RELEASE_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          echo "Debug SHA-256:   $DEBUG_CERT"
+          echo "Release SHA-256: $RELEASE_CERT"
+          test -n "$DEBUG_CERT" && test "$DEBUG_CERT" = "$RELEASE_CERT"
+
       # The emulator runs an x86_64 system image (an arm64 APK cannot install
       # on it), so build the same debug sources for x86_64 and upload them
       # for the smoke-test job below.
