@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Indexing and content search on Android (android.yml "emulator-index" job).
+# The whole shared storage is watched, as on a real phone, so the walk and the
+# watcher also meet the folders no app may read (Android/data).
+#   1. words inside PDF, DOCX and text files, Arabic and English, find the file,
+#   2. new, renamed and deleted files show up while the app is open,
+#   3. the same after they changed while the app was closed.
+source "$(dirname "$0")/emulator-lib.sh"
+
+python3 -c 'import websocket' 2>/dev/null ||
+  pip install -q --break-system-packages websocket-client >/dev/null 2>&1
+DOCS=/sdcard/Documents
+FIXTURES=src-tauri/tests/fixtures/documents
+
+# stdin is closed so that adb does not eat the list of queries below.
+found() { python3 "$HERE/search.py" "$(adb shell pidof $PKG)" "$@" 2>&1; } </dev/null
+
+# expect <query> <file name or nothing> <seconds>
+LOG=""
+expect() {
+  local start=$SECONDS got=""
+  while :; do
+    got="$(found "$1" | tail -n 1)"
+    [ "$got" = "$2" ] && break
+    if [ $((SECONDS - start)) -ge "$3" ]; then
+      LOG+="WRONG  $1 -> [$got], expected [$2]
+"
+      return 1
+    fi
+    sleep 1
+  done
+  LOG+="ok  $1 -> ${2:-nothing} ($((SECONDS - start)) s)
+"
+}
+
+STEP="index the documents"
+adb shell mkdir -p $DOCS
+for f in "$FIXTURES"/*.pdf "$FIXTURES"/*.docx "$FIXTURES"/*.txt; do
+  adb push "$f" $DOCS/ >/dev/null || fail "cannot push $f"
+done
+# Search by meaning is off: it adds similar files, and this checks exact words.
+sed 's#/storage/emulated/0/Download#/storage/emulated/0#; s#"theme"#"semantic_enabled": false, "theme"#' \
+  "$TMP/config.json" > "$TMP/config-all.json"
+put_data "$TMP/config-all.json" config.json || fail "cannot seed the config"
+launch
+wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+wait_log 'boot: background scan finished' 120 || fail "the first scan did not finish"
+
+STEP="content search"
+BAD=""
+while read -r file query; do
+  expect "$query" "$file" 20 || BAD=1
+done <<'LIST'
+browser-amiri.pdf النخيل
+browser-amiri.pdf المصروفات
+phone-naskh.pdf القحطاني
+phone-naskh.pdf مدينة طرابلس
+receipt-python.pdf الياسمين
+receipt-python.pdf الأنصاري
+handbook.pdf reimbursement
+rasala.docx الزهراني
+minutes.docx greenhouse
+mulahazat.txt البستنة
+shopping.txt tarpaulin
+LIST
+report notice "Content search" "$LOG"
+snap "content search"
+[ -z "$BAD" ] || fail "some files are not found by their content:
+$LOG"
+
+# prepare, change, check <tag>: one new, one renamed and one deleted file. Words, not names,
+# are searched, so a hit means the content was read.
+prepare() {
+  printf 'keeper %sren\n' "$1" > "$TMP/r.txt"
+  printf 'goner %sdel\n' "$1" > "$TMP/d.txt"
+  adb push "$TMP/r.txt" "$DOCS/before-$1.txt" >/dev/null
+  adb push "$TMP/d.txt" "$DOCS/trash-$1.txt" >/dev/null
+}
+change() {
+  printf 'زعفران %snew\n' "$1" > "$TMP/n.txt"
+  adb push "$TMP/n.txt" "$DOCS/fresh-$1.txt" >/dev/null
+  adb shell mv "$DOCS/before-$1.txt" "$DOCS/after-$1.txt"
+  adb shell rm "$DOCS/trash-$1.txt"
+}
+check() {
+  expect "${1}new" "fresh-$1.txt" 60 || BAD=1
+  expect "${1}ren" "after-$1.txt" 60 || BAD=1
+  expect "${1}del" "" 60 || BAD=1
+}
+
+STEP="changes while the app is open"
+LOG=""
+prepare open
+expect openren before-open.txt 60 || BAD=1
+expect opendel trash-open.txt 60 || BAD=1
+change open
+check open
+report notice "Changes while the app is open" "$LOG
+$(since -s RustStdoutStderr | grep -i watcher | tail -n 5)"
+[ -z "$BAD" ] || fail "a change was missed while the app was open:
+$LOG
+$(since | grep -i 'Kensaku Watcher' | tail -n 8)"
+
+STEP="changes while the app is closed"
+LOG=""
+prepare shut
+expect shutren before-shut.txt 60 || BAD=1
+expect shutdel trash-shut.txt 60 || BAD=1
+sleep 5
+adb shell am force-stop $PKG
+sleep 2
+change shut
+launch
+wait_log '\[boot\] UI ready' 60 || fail "blank screen: the web UI never became ready"
+check shut
+report notice "Changes while the app was closed" "$LOG"
+snap "after closed changes"
+[ -z "$BAD" ] || fail "a change made while the app was closed was missed:
+$LOG"
