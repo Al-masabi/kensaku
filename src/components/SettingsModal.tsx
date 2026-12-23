@@ -288,8 +288,8 @@ function renderSection(
       // Health groups what used to be Doctor, Stats for Nerds and Beta.
       return (
         <>
-          <BootTimings />
           <DoctorSection />
+          <BootTimings />
           <StatsForNerds />
           <BetaSection config={config} setConfig={setConfig} />
         </>

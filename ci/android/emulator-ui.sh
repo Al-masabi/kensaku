@@ -81,7 +81,7 @@ health() {
   sleep 5
   tap_text '[0-9]+ (health )?issue' || { report notice "Health: $1" "no issues shown"; return; }
   sleep 3
-  report notice "Startup times on the Health page: $1" "$(nodes | sed -E 's/^[A-Za-z]+ \[[^ ]+ ?//' | grep . | sed -n '/^Startup time/,/^Run checks/p' | head -n 60)"
+  report notice "Startup times on the Health page: $1" "$(nodes | sed -E 's/^[A-Za-z]+ \[[^ ]+ ?//' | grep . | sed -n '/^Startup time/,/^Copy diagnostics/p' | tr '\n' ' ')"
   tap_text '^Run checks' && sleep 8
   snap "health $1"
   report notice "Health: $1" "$(nodes | sed -E 's/^[A-Za-z]+ \[[^ ]+ ?//' | grep . | sed -n '/^Run checks/,/^ok$/p' | head -n 40)"
