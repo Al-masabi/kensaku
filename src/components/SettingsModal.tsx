@@ -39,6 +39,7 @@ import { WindowModePicker } from "./WindowModePicker";
 import { StorageScope } from "./StorageScope";
 import { OcrField } from "./settings/ocr";
 import { StatsForNerds } from "./settings/stats";
+import { BootTimings } from "./settings/boot";
 import { DoctorSection } from "./settings/doctor";
 import { ModelFilesCard } from "./settings/models";
 import { formatBytes, formatComma } from "../lib/format";
@@ -287,6 +288,7 @@ function renderSection(
       // Health groups what used to be Doctor, Stats for Nerds and Beta.
       return (
         <>
+          <BootTimings />
           <DoctorSection />
           <StatsForNerds />
           <BetaSection config={config} setConfig={setConfig} />

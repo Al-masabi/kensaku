@@ -379,6 +379,8 @@ pub fn run() {
         }
     }
 
+    crashlog::boot_mark("leftovers cleaned");
+
     #[cfg(unix)]
     let daemon_available = crate::daemon::DaemonClient::ensure();
     #[cfg(not(unix))]
@@ -578,6 +580,8 @@ pub fn run() {
             commands::get_recent_queries,
             commands::clear_recent_queries,
             commands::run_doctor,
+            commands::report_boot,
+            commands::get_boot_report,
             commands::reset_all,
             commands::rebuild_index,
             commands::run_doctor_action,
@@ -593,6 +597,7 @@ pub fn run() {
             models::delete_models,
         ])
         .setup(move |app| {
+            crashlog::boot_mark("framework started");
             // Watch for a second launch (`--toggle`, or a plain Start-menu
             // click that must reopen the hidden window). It drops a request
             // file; a plain launch shows, `--toggle` toggles. Cheap: one small

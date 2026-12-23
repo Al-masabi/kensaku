@@ -222,26 +222,128 @@ pub fn info(message: &str) {
     );
 }
 
-/// When [`boot_start`] ran.
-static BOOT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+/// A startup milestone, in milliseconds since the launch was requested.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct BootMark {
+    pub name: String,
+    pub at_ms: u64,
+}
+
+struct Boot {
+    clock: std::time::Instant,
+    /// What had already passed when Rust started: on Android the system
+    /// creates the process and the activity first.
+    before_ms: u64,
+}
+
+static BOOT: std::sync::OnceLock<Boot> = std::sync::OnceLock::new();
+static BOOT_MARKS: std::sync::Mutex<Vec<BootMark>> = std::sync::Mutex::new(Vec::new());
 
 /// Starts the startup clock. Only the app calls this; without it
 /// [`boot_mark`] stays silent, so the CLI, daemon and tests log nothing.
 pub fn boot_start() {
-    let _ = BOOT.set(std::time::Instant::now());
+    let (before_ms, activity_ms) = native_boot_times().unwrap_or((0, None));
+    let _ = BOOT.set(Boot {
+        clock: std::time::Instant::now(),
+        before_ms,
+    });
+    if let Some(at_ms) = activity_ms {
+        record_boot_mark(&mut BOOT_MARKS.lock().unwrap(), "activity created", at_ms);
+    }
 }
 
-/// Records a startup milestone with the time since [`boot_start`].
-///
-/// Goes to the milestone log and to stderr (logcat on Android), so a slow
-/// launch is read off a log instead of guessed at.
-pub fn boot_mark(phase: &str) {
-    let Some(start) = BOOT.get() else {
-        return;
+/// Time since the launch request, and when in it the activity was created.
+/// `MainActivity.kt` exports both as `SystemClock.elapsedRealtime()` values.
+#[cfg(target_os = "android")]
+fn native_boot_times() -> Option<(u64, Option<u64>)> {
+    let read = |key: &str| std::env::var(key).ok()?.parse::<u64>().ok();
+    let start = read("KENSAKU_ANDROID_START_MS")?;
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
     };
-    let line = format!("boot: {phase} at {}ms", start.elapsed().as_millis());
+    // SAFETY: `now` is a valid timespec for the call to fill in.
+    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now) } != 0 {
+        return None;
+    }
+    let now = now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1_000_000;
+    let activity = read("KENSAKU_ANDROID_ACTIVITY_MS").map(|at| at.saturating_sub(start));
+    Some((now.saturating_sub(start), activity))
+}
+
+#[cfg(not(target_os = "android"))]
+fn native_boot_times() -> Option<(u64, Option<u64>)> {
+    None
+}
+
+/// Adds a milestone unless this launch already has it; returns whether it did.
+fn record_boot_mark(marks: &mut Vec<BootMark>, name: &str, at_ms: u64) -> bool {
+    if marks.iter().any(|mark| mark.name == name) {
+        return false;
+    }
+    let at = marks.partition_point(|mark| mark.at_ms <= at_ms);
+    marks.insert(
+        at,
+        BootMark {
+            name: name.to_string(),
+            at_ms,
+        },
+    );
+    true
+}
+
+fn boot_elapsed_ms() -> Option<u64> {
+    let boot = BOOT.get()?;
+    Some(boot.before_ms + boot.clock.elapsed().as_millis() as u64)
+}
+
+/// Records a startup milestone, once per process.
+///
+/// Goes to the Health page, the milestone log and stderr (logcat on Android),
+/// so a slow launch is read off a list instead of guessed at.
+pub fn boot_mark(phase: &str) {
+    if let Some(at_ms) = boot_elapsed_ms() {
+        boot_mark_at(phase, at_ms);
+    }
+}
+
+fn boot_mark_at(phase: &str, at_ms: u64) {
+    if !record_boot_mark(&mut BOOT_MARKS.lock().unwrap(), phase, at_ms) {
+        return;
+    }
+    let line = format!("boot: {phase} at {at_ms}ms");
     info(&line);
     crate::say_err!("[Kensaku] {line}");
+}
+
+/// A page that opens later than this was opened by hand (the desktop launcher
+/// waits in the tray), so its milestones say nothing about the launch.
+const BOOT_PAGE_LIMIT_MS: u64 = 120_000;
+
+/// Records milestones the web page measured, given as Unix times in ms.
+///
+/// For a window reopened in the same process they are already taken, so they
+/// change nothing.
+pub fn boot_page_marks(marks: &[(String, f64)]) {
+    let Some(now_ms) = boot_elapsed_ms() else {
+        return;
+    };
+    let unix_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0);
+    for (name, at) in marks {
+        let ago = (unix_ms - at).max(0.0) as u64;
+        let at_ms = now_ms.saturating_sub(ago);
+        if at_ms <= BOOT_PAGE_LIMIT_MS {
+            boot_mark_at(name, at_ms);
+        }
+    }
+}
+
+/// The milestones of this launch so far, in order.
+pub fn boot_marks() -> Vec<BootMark> {
+    BOOT_MARKS.lock().unwrap().clone()
 }
 
 /// Whether a crash-log line describes a failure rather than a milestone.
@@ -282,6 +384,25 @@ fn record_error_at(path: &Path, context: &str, err: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boot_marks_stay_in_time_order_and_keep_the_first_of_a_name() {
+        let mut marks = Vec::new();
+        assert!(record_boot_mark(&mut marks, "rust entry", 300));
+        assert!(record_boot_mark(&mut marks, "home shown", 900));
+        // Reported by the page after the fact, so it arrives late.
+        assert!(record_boot_mark(&mut marks, "page opened", 500));
+        assert!(!record_boot_mark(&mut marks, "home shown", 60_000));
+        let order: Vec<_> = marks.iter().map(|m| (m.name.as_str(), m.at_ms)).collect();
+        assert_eq!(
+            order,
+            [
+                ("rust entry", 300),
+                ("page opened", 500),
+                ("home shown", 900)
+            ]
+        );
+    }
 
     /// Fresh directory + crash.log path. The returned directory is removed by
     /// [`cleanup`] once the test is done.

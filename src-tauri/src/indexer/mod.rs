@@ -515,6 +515,7 @@ impl IndexerManager {
             let mut vstore = visual_store.write();
             let _ = db.load_visual_units_into(&mut vstore);
         }
+        crate::crashlog::boot_mark("vectors loaded");
 
         if content_rebuilt {
             let marked = metadata_store.write().mark_all_content_pending();
@@ -1580,6 +1581,7 @@ impl IndexerManager {
             }
 
             last_reconcile_unix_secs.store(now_unix_secs(), Ordering::Relaxed);
+            crate::crashlog::boot_mark("background scan finished");
 
             // Record what this crawl actually did, so "indexing runs every
             // time I open the app" can be diagnosed from the Health tab

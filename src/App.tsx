@@ -29,6 +29,7 @@ import { CategoryChips } from "./components/CategoryChips";
 import { ResultControls } from "./components/ResultControls";
 import { VirtualGrid } from "./components/VirtualGrid";
 import { FileRow } from "./components/FileRow";
+import { reportBoot } from "./lib/boot";
 import { rangeSelect, toggle, type SelectMods } from "./lib/selection";
 import { normalizeTheme } from "./hooks/useTheme";
 import { useLanguage } from "./hooks/useLanguage";
@@ -159,6 +160,7 @@ function App() {
     if (booting) return;
     document.getElementById("boot-splash")?.remove();
     console.log(`[boot] UI ready at ${Math.round(performance.now())}ms`);
+    reportBoot(["page opened", performance.timeOrigin], ["home shown", Date.now()]);
   }, [booting]);
   /* The backend config is the durable copy of the theme — localStorage does
      not survive the launcher destroying its webview on hide. Re-apply the
@@ -314,9 +316,14 @@ function App() {
     invoke("record_recent_query", { query: trimmed }).catch(() => {});
   }, []);
 
+  const sawSetupRef = useRef(false);
+  if (isSetupComplete === false) sawSetupRef.current = true;
+
   const loadHome = useCallback(async () => {
     try {
       setHome(await invoke<HomeData>("get_home_data"));
+      // After the first-run wizard this would measure the user, not the app.
+      if (!sawSetupRef.current) reportBoot(["recent files loaded", Date.now()]);
     } catch (err) {
       console.error("Home data error:", err);
     }

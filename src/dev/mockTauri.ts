@@ -151,6 +151,15 @@ const handlers: Record<string, (a: any) => unknown> = {
   read_file_content: () => "Northwind Traders\nInvoice 2026-10\n\nDesign retainer, October    4,800.00\nPayment terms: net 14\n",
   find_duplicates: () => [],
   run_doctor: () => ({ checks: [], summary: { ok: 0, warn: 0, fail: 0 } }),
+  report_boot: () => null,
+  get_boot_report: () => ({
+    version: "1.0.20", files: 48213, semantic_units: 90311,
+    marks: [
+      { name: "activity created", at_ms: 210 }, { name: "rust entry", at_ms: 330 },
+      { name: "metadata loaded", at_ms: 1480 }, { name: "vectors loaded", at_ms: 3620 },
+      { name: "home shown", at_ms: 4710 }, { name: "background scan finished", at_ms: 21950 },
+    ],
+  }),
   get_stats: () => ({ files: 48213, index_bytes: 212_000_000, memory_bytes: 38_000_000 }),
   agent_connect_status: () => [],
   "plugin:app|version": () => "1.0.20",

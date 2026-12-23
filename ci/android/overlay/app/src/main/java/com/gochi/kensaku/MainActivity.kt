@@ -1,7 +1,10 @@
 package com.gochi.kensaku
 
 import android.content.res.ColorStateList
+import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
 import android.system.Os
 import android.util.Log
 import android.view.Gravity
@@ -28,6 +31,7 @@ class MainActivity : TauriActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     Log.i("KensakuBoot", "activity created")
+    exportLaunchTimes()
     AppTheme.apply(this)
     // Read by `android_files_dir` in config.rs, so these must be set before
     // super.onCreate starts Rust.
@@ -44,6 +48,19 @@ class MainActivity : TauriActivity() {
       view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  /** For the startup timings on the Health page; read in crashlog.rs. */
+  private fun exportLaunchTimes() {
+    val now = SystemClock.elapsedRealtime()
+    val requested =
+      if (Build.VERSION.SDK_INT >= 33) Process.getStartRequestedElapsedRealtime()
+      else Process.getStartElapsedRealtime()
+    // A process that was already alive (background work) did not start for this
+    // launch, so the wait begins with the activity.
+    val start = if (now - requested in 0..30_000) requested else now
+    Os.setenv("KENSAKU_ANDROID_START_MS", start.toString(), true)
+    Os.setenv("KENSAKU_ANDROID_ACTIVITY_MS", now.toString(), true)
   }
 
   override fun onWebViewCreate(webView: WebView) {

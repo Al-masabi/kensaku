@@ -1968,6 +1968,32 @@ pub async fn run_doctor(state: State<'_, AppState>) -> Result<crate::doctor::Doc
     Ok(crate::doctor::run(&state))
 }
 
+/// Startup timings for the Health page, with the sizes that drive them.
+#[derive(Debug, Serialize)]
+pub struct BootReport {
+    pub version: String,
+    pub files: usize,
+    pub semantic_units: usize,
+    pub marks: Vec<crate::crashlog::BootMark>,
+}
+
+#[tauri::command]
+pub async fn get_boot_report(state: State<'_, AppState>) -> Result<BootReport, String> {
+    Ok(BootReport {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        files: state.indexer.metadata.read().len(),
+        semantic_units: state.indexer.unit_store.read().len(),
+        marks: crate::crashlog::boot_marks(),
+    })
+}
+
+/// Milestones only the web page can see, as `(name, Unix time in ms)`.
+#[tauri::command]
+pub async fn report_boot(marks: Vec<(String, f64)>) -> Result<(), String> {
+    crate::crashlog::boot_page_marks(&marks);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -339,6 +339,11 @@
     "languagesTitle": "Languages",
     "languagesDescription": "Images are read in these languages. Leave all unselected to use English."
   },
+  "boot": {
+    "title": "Startup time",
+    "copy": "Copy timings",
+    "sizes": "{{files}} files · {{units}} text sections"
+  },
   "doctor": {
     "copyReport": "Copy report",
     "runChecks": "Run checks",
