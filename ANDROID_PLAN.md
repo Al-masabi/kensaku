@@ -359,6 +359,39 @@ The seven reported bugs were fixed as follows (no Phase 3 work in this round):
    only searched file contents, so a file without readable text was never found
    by its name; fixed in `query/intent.rs`.
 
+### Phase 3 progress (started 2026-12-22)
+
+Done:
+
+1. **Startup timings on the Health page** — every step in ms since the launch
+   was requested, the slowest marked, with "Copy timings". The emulator has too
+   few files to show the ~5 s seen on the phone, so the slowest step is fixed
+   after the phone's numbers arrive.
+2. **Arabic and Hebrew PDFs** — `lopdf` returns glyphs in painted order, so
+   Arabic words were indexed backwards, and it skips `/ActualText`, which
+   browsers use for some Arabic fonts. `extract/pdf_rtl.rs` reads such pages in
+   reading order. PDFs indexed before are read again once (`pdf-text-state`).
+   Tested with PDFs from Chromium and ReportLab; **not tested with PDFs from
+   Microsoft Word, LibreOffice or iPhone.** When a line mixes directions the
+   words are right but their order across the parts may not be.
+3. **`emulator-index` job (required)** — watches the whole shared storage;
+   finds PDF, DOCX and text files by Arabic and English words inside them; new,
+   renamed and deleted files, both while the app is open and after they changed
+   while it was closed.
+
+Not done:
+
+- **Nothing is indexed while the app is closed.** Changes are picked up when it
+  is opened again. The foreground service and the WorkManager job (#43, #47)
+  are still to be written.
+- Battery pacing through BatteryManager (#44, #45).
+- Arabic spelling variants (أ/ا, ة/ه, diacritics) must match exactly until
+  Phase 8 (#101).
+- **TalkBack:** check on a phone that it reads the result cards. Android's
+  `uiautomator` sometimes skips the container around them as "invisible" (seen
+  in most runs, with WebView 124), although the page and the engine's own
+  accessibility tree have the card. Whether TalkBack is affected is unknown.
+
 ## 4. Build and CI (a phase is done only when this passes)
 
 New workflow `.github/workflows/android.yml`:
