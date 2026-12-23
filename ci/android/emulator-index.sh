@@ -13,9 +13,11 @@ DOCS=/sdcard/Documents
 FIXTURES=src-tauri/tests/fixtures/documents
 
 APK_DIR="${GITHUB_WORKSPACE:-$PWD}/apk"
-APK="$(find "$APK_DIR" -name '*x86_64*.apk' -o -name '*.apk' 2>/dev/null | head -1)"
-[ -n "$APK" ] || fail "x86_64 APK artifact is missing under $APK_DIR (cwd=$PWD; files=$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -name '*.apk' 2>/dev/null | tr '\n' ' '))"
-adb install -r "$APK" || fail "the APK does not install"
+APK="$(find "$APK_DIR" -type f -name '*.apk' 2>/dev/null | head -1)"
+[ -n "$APK" ] || fail "x86_64 APK artifact is missing under $APK_DIR (cwd=$PWD; files=$(find "$GITHUB_WORKSPACE" -maxdepth 5 -type f -name '*.apk' 2>/dev/null | tr '\n' ' '))"
+adb root >/dev/null || fail "cannot restart adb as root"
+adb wait-for-device
+adb install -r "$APK" || fail "the APK does not install: $APK"
 
 # stdin is closed so that adb does not eat the list of queries below.
 found() { python3 "$HERE/search.py" "$(adb shell pidof $PKG)" "$@" 2>&1; } </dev/null
