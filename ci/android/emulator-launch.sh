@@ -84,6 +84,7 @@ snap "relaunch live process"
 
 # --- 5. open the PDF --------------------------------------------------------
 STEP="open a PDF"
+disable_pdf_viewers
 bash "$HERE/test-viewer/build.sh" "$TMP/viewer.apk" || fail "test viewer does not build"
 adb install -r "$TMP/viewer.apk" || fail "test viewer does not install"
 mark

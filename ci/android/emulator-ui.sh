@@ -46,10 +46,7 @@ tap_result() {
 }
 
 STEP="tap without a viewer"
-for other in $(adb shell cmd package query-activities --brief -a android.intent.action.VIEW \
-  -c android.intent.category.DEFAULT -d content://x/y -t application/pdf | grep / | cut -d/ -f1 | sort -u); do
-  adb shell pm disable-user --user 0 "$other" >/dev/null
-done
+disable_pdf_viewers
 mark
 tap_result || fail "cannot find the result to tap"
 wait_log 'KensakuOpen.*error=no-app' 15 || fail "expected no-app, got: $(since -s KensakuOpen | tail -n 3)"
