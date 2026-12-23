@@ -146,6 +146,10 @@ struct ExtractedWork {
 /// just repeats the same cost on every launch.
 const MAX_EXTRACTION_ATTEMPTS: u32 = 3;
 
+/// Raise when `extract::pdf` gives different text for the same file.
+/// 1: Arabic and Hebrew in reading order.
+const PDF_TEXT_REVISION: &str = "1";
+
 fn fnv_hash(data: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in data.as_bytes() {
@@ -801,6 +805,7 @@ impl IndexerManager {
             // re-reads the file afterwards always shows "no change".
             let ocr_signature_before = read_ocr_signature();
             let ocr_queued = Self::sync_ocr_state(&config_arc, &metadata);
+            Self::sync_pdf_text_state(&metadata);
             // Reconcile name-only directories before the walk, so files that
             // left name-only mode are flagged pending in time for the
             // incremental check below.
@@ -2242,6 +2247,36 @@ impl IndexerManager {
 
         write_index_mode_state(&current);
         marked
+    }
+
+    /// Queues PDFs once when the way their text is read has changed: they look
+    /// unchanged on disk, so nothing else would read them again.
+    fn sync_pdf_text_state(metadata: &Arc<RwLock<MetadataStore>>) {
+        let path = KensakuConfig::config_dir().join("pdf-text-state");
+        if std::fs::read_to_string(&path).is_ok_and(|s| s.trim() == PDF_TEXT_REVISION) {
+            return;
+        }
+        let pdfs: Vec<PathBuf> = {
+            let store = metadata.read();
+            (0..store.len())
+                .map(|i| store.materialize(i as u32))
+                .filter(|entry| {
+                    !entry.is_dir
+                        && entry
+                            .path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+                })
+                .map(|entry| entry.path)
+                .collect()
+        };
+        let marked = metadata.write().mark_paths_pending(&pdfs);
+        if marked > 0 {
+            crate::say_err!("[Kensaku] PDF text is read differently now: {marked} file(s) queued");
+        }
+        if let Err(e) = std::fs::write(&path, PDF_TEXT_REVISION) {
+            crate::say_err!("[Kensaku] could not record the PDF text state: {e}");
+        }
     }
 
     fn sync_ocr_state(
