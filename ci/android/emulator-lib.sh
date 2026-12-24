@@ -90,10 +90,11 @@ $(nodes | grep -vE '^(View|FrameLayout|LinearLayout) [^ ]+ $' | head -c 2000)"
 }
 
 # All text the accessibility tree exposes, which includes the web page.
+# Not on shared storage: the app watches it and would index the screen text.
 dump_ui() {
-  adb shell rm -f /sdcard/ui.xml >/dev/null 2>&1
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  adb shell cat /sdcard/ui.xml 2>/dev/null
+  adb shell rm -f /data/local/tmp/ui.xml >/dev/null 2>&1
+  adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1
+  adb shell cat /data/local/tmp/ui.xml 2>/dev/null
 }
 screen_text() {
   dump_ui | grep -oE '(text|content-desc)="[^"]+"' | sed -E 's/^[a-z-]+="(.*)"$/\1/' | sort -u

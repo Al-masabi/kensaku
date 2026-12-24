@@ -51,6 +51,8 @@ why_alive() {
 $(adb shell dumpsys activity processes "$PKG" | grep -E 'ProcessRecord|oom adj|oom: max|curProcState|adjType|adjSource|hasForegroundServices|mHasForegroundServices|fgServiceTypes|Services:|- ServiceRecord' | cut -c1-170 | head -n 16)
 --- services
 $(adb shell dumpsys activity services "$PKG" | grep -E 'ServiceRecord|isForeground|startRequested|createTime' | cut -c1-170 | head -n 8)
+--- jobs
+$(adb shell dumpsys jobscheduler "$PKG" | grep -E 'JOB #|Running for|Enqueue time|Run time|Unsatisfied|foreground' | cut -c1-170 | head -n 16)
 --- workers
 $(adb logcat -d -v time | grep -E 'KensakuIndexWork|WM-WorkerWrapper|WM-SystemFgDispatcher|LockBusy|ActivityManager: Killing.*kensaku|Start proc.*kensaku' | cut -c1-230 | tail -n 24)"
 }
@@ -117,6 +119,7 @@ adb shell am start -n "$PKG/.mob.OpenProbeActivity" -e mode schedule-index >/dev
   fail "could not schedule the deterministic background-index work"
 adb shell input keyevent KEYCODE_HOME
 sleep 2
+why_alive "before am kill"
 adb shell am kill "$PKG"
 sleep 2
 why_alive "2 s after am kill"
