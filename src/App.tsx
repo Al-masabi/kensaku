@@ -87,6 +87,10 @@ function putSnippet(
   }
 }
 
+/* Set by main_window.rs, so the first render can already be the home. */
+const setupKnownDone =
+  (window as { __KENSAKU_SETUP_DONE__?: boolean }).__KENSAKU_SETUP_DONE__ === true || null;
+
 function App({ scriptReady }: { scriptReady: number }) {
   const { t } = useTranslation("search");
   const { t: tc } = useTranslation("common");
@@ -95,7 +99,7 @@ function App({ scriptReady }: { scriptReady: number }) {
   /* Apply the persisted/auto language once at the root. Settings has its own
      picker; this keeps startup and every later window in the same language. */
   useLanguage();
-  const [isSetupComplete, setIsSetupComplete] = useState<boolean | null>(null);
+  const [isSetupComplete, setIsSetupComplete] = useState<boolean | null>(setupKnownDone);
   const [query, setQuery] = useState("");
 
   // The window is recreated on every show, so restore the last query from Rust
@@ -156,17 +160,16 @@ function App({ scriptReady }: { scriptReady: number }) {
      the setup state is known the app renders an empty page. The log line makes
      a slow startup measurable from the phone's log. */
   const booting = isSetupComplete === null;
-  const bootTimes = useRef({ mounted: 0, answered: 0 });
+  const mountedAt = useRef(0);
   useEffect(() => {
+    mountedAt.current ||= Date.now();
     if (booting) return;
     document.getElementById("boot-splash")?.remove();
     console.log(`[boot] UI ready at ${Math.round(performance.now())}ms`);
-    const { mounted, answered } = bootTimes.current;
     reportBoot(
       ...pageMarks(),
       ["script ready", scriptReady],
-      ["app mounted", mounted],
-      ["setup answer received", answered],
+      ["app mounted", mountedAt.current],
       ["home shown", Date.now()],
     );
     // The second frame starts once the first one with the home has been drawn.
@@ -307,10 +310,9 @@ function App({ scriptReady }: { scriptReady: number }) {
   /* ---------------- setup gating ---------------- */
 
   const checkSetup = useCallback(async () => {
-    bootTimes.current.mounted ||= Date.now();
     try {
       const done = await invoke<boolean>("is_setup_complete");
-      bootTimes.current.answered ||= Date.now();
+      reportBoot(["setup answer received", Date.now()]);
       setIsSetupComplete(done);
     } catch (err) {
       console.error("Failed to check setup:", err);
@@ -352,13 +354,16 @@ function App({ scriptReady }: { scriptReady: number }) {
     }
   }, []);
 
+  /* Changes when a scan ends, also a silent one, which may have found or
+     dropped files. */
+  const scanned = indexingStatus?.is_indexing ? undefined : indexingStatus?.files_indexed;
   useEffect(() => {
     if (!isSetupComplete) return;
     // Paint the search surface first. Home metadata can materialize every
     // indexed record; do that only after the first frame (and during idle time).
     const handle = window.setTimeout(() => loadHome(), 0);
     return () => window.clearTimeout(handle);
-  }, [isSetupComplete, loadHome, indexingStatus?.is_indexing]);
+  }, [isSetupComplete, loadHome, scanned]);
 
   /* ---------------- indexing status (events, not polling) ---------------- */
 

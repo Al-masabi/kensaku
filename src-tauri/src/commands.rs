@@ -2008,6 +2008,10 @@ pub async fn get_folder_report(
 #[tauri::command]
 pub async fn report_boot(marks: Vec<(String, f64)>) -> Result<(), String> {
     crate::crashlog::boot_page_marks(&marks);
+    #[cfg(target_os = "android")]
+    if marks.iter().any(|(name, _)| name == "home painted") {
+        crate::launch_scan::start();
+    }
     Ok(())
 }
 

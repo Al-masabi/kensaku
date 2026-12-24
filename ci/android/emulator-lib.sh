@@ -201,12 +201,11 @@ for line in sys.stdin:
 '
 }
 
-# startup_table <launches>: cold starts of the installed build, as the median
-# (fastest-slowest) of every milestone. Read from the app's own log, which is
-# what the Health page shows, so it works on a release build. Needs adb root.
-startup_table() {
-  local log="$CFGDIR/kensaku.log" all="$TMP/startup.txt" run deadline
-  : > "$all"
+# cold_starts <launches> <file>: starts the installed build that often and adds
+# the app's own milestones to the file. They are what the Health page shows, so
+# this works on a release build. Needs adb root.
+cold_starts() {
+  local log="$CFGDIR/kensaku.log" run deadline
   for run in $(seq "$1"); do
     adb shell am force-stop "$PKG"
     sleep 3
@@ -218,18 +217,30 @@ startup_table() {
       sleep 1
     done
     sleep 2
-    adb shell cat "$log" >> "$all"
+    adb shell cat "$log" >> "$2"
   done
-  python3 - "$all" <<'PY'
+}
+
+# startup_table <file> [<file to compare with>]: the median of every milestone,
+# with the fastest and slowest launch.
+startup_table() {
+  python3 - "$@" <<'PY'
 import re, statistics, sys
-times = {}
-for name, at in re.findall(r"boot: (.+) at (\d+)ms", open(sys.argv[1]).read()):
-    times.setdefault(name, []).append(int(at))
-last = 0
-for name, all_at in sorted(times.items(), key=lambda item: statistics.median(item[1])):
-    at = round(statistics.median(all_at))
-    print(f"{at:6} (+{at - last}) {name} ({min(all_at)}-{max(all_at)})")
-    last = at
+def read(path):
+    times = {}
+    for name, at in re.findall(r"boot: (.+) at (\d+)ms", open(path).read()):
+        times.setdefault(name, []).append(int(at))
+    return times
+def cell(all_at):
+    if not all_at:
+        return "-"
+    return f"{round(statistics.median(all_at))} ({min(all_at)}-{max(all_at)})"
+now, before = read(sys.argv[1]), read(sys.argv[2]) if len(sys.argv) > 2 else None
+names = sorted(now, key=lambda name: statistics.median(now[name]))
+names += [name for name in before or {} if name not in now]
+for name in names:
+    was = f"{cell(before.get(name)):>17}  ->" if before is not None else ""
+    print(f"{was} {cell(now.get(name)):>17}  {name}")
 PY
 }
 

@@ -72,6 +72,11 @@ pub fn last_query() -> String {
     LAST_QUERY.lock().map(|q| q.clone()).unwrap_or_default()
 }
 
+/// Lets the page draw the home at once instead of asking whether setup is done
+/// and waiting for the answer. It still asks, in case this is out of date.
+#[cfg(target_os = "android")]
+const SETUP_DONE_SCRIPT: &str = "window.__KENSAKU_SETUP_DONE__ = true;";
+
 fn existing(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(LABEL)
 }
@@ -138,6 +143,9 @@ fn create_in(app: &AppHandle, activity_id: Option<i32>) -> tauri::Result<Webview
         let mut builder =
             WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
                 .title("Kensaku");
+        if config.is_setup_complete && config.first_scan_done {
+            builder = builder.initialization_script(SETUP_DONE_SCRIPT);
+        }
         if let Some(id) = activity_id {
             builder = builder.activity_id(id);
         }

@@ -86,8 +86,8 @@ adb shell input text reimbursement
 wait_text '^1 result$' 30 || fail "release APK did not search indexed document content"
 
 STEP="startup time of the release build"
-STARTUP="$(startup_table 7)" || fail "$STARTUP"
-report notice "Release startup, median of 7 cold starts (ms)" "$STARTUP"
+WHY="$(cold_starts 7 "$TMP/startup.txt")" || fail "$WHY"
+report notice "Release startup, median of 7 cold starts (ms)" "$(startup_table "$TMP/startup.txt")"
 
 # Restore the debuggable build only for the DevTools-backed detailed assertions
 # below; update installs must retain the same private data in both directions.

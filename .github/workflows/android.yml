@@ -263,6 +263,72 @@ jobs:
           path: emulator-out
           if-no-files-found: warn
 
+  # Only for commits whose message has [compare-startup]: release startup next to
+  # the release build of an earlier run.
+  emulator-startup:
+    name: Emulator startup comparison (not required)
+    if: contains(github.event.head_commit.message, '[compare-startup]')
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    needs: apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+
+      - name: Download x86_64 APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-apk-debug-x86_64
+          path: apk
+
+      - name: Download x86_64 release APK of this commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-apk-release-x86_64
+          path: release-apk
+
+      # Run #69 has the finer milestones but none of the startup fixes.
+      - name: Download the release APK to compare with
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-apk-release-x86_64
+          path: baseline-apk
+          run-id: 51488984380
+          github-token: ${{ github.token }}
+
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          # The API 34 image ships WebView 113, which gets every app that uses it
+          # killed when Play services restart; fixed in WebView 116.
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-snapshot -no-window -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          # One script file: the script input runs lines in separate shells,
+          # so the test keeps its state in a single bash process.
+          script: bash ci/android/emulator-startup.sh
+
+      - name: Upload screenshots and logcat
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: emulator-startup-screens-and-logcat
+          path: emulator-out
+          if-no-files-found: warn
+
   # Not required: typing, tapping a result and reading the health page through
   # uiautomator, which does not see the whole web page.
   emulator-ui:

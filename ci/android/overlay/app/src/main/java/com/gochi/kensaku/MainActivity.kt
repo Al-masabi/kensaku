@@ -13,6 +13,7 @@ import android.system.Os
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ProgressBar
@@ -20,6 +21,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.gochi.kensaku.mob.AppTheme
 import com.gochi.kensaku.mob.IndexWork
+import kotlin.concurrent.thread
 
 /**
  * Replaces the template activity to cover two gaps:
@@ -47,6 +49,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     Log.i("KensakuBoot", "activity created")
     exportLaunchTimes()
+    startWebViewEngine()
     AppTheme.apply(this)
     // Read by `android_files_dir` in config.rs, so these must be set before
     // super.onCreate starts Rust.
@@ -60,7 +63,6 @@ class MainActivity : TauriActivity() {
       registerReceiver(batteryReceiver, batteryFilter)
     }
     batteryReceiver.onReceive(this, initialBattery)
-    IndexWork.schedule(applicationContext)
     setContentView(loadingView())
     // The main thread is free from here on; the webview is built on it.
     if (Build.VERSION.SDK_INT >= 29) {
@@ -76,6 +78,19 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     mark("activity ready")
+  }
+
+  /**
+   * The first webview of a process loads the whole browser engine. Rust only
+   * asks for it once the index is open, so start the engine meanwhile. Asking
+   * for the user agent does that and creates no webview.
+   */
+  private fun startWebViewEngine() {
+    thread(name = "webview-engine") {
+      runCatching { WebSettings.getDefaultUserAgent(applicationContext) }
+        .onFailure { Log.w("KensakuBoot", "webview engine: $it") }
+      mark("webview engine started")
+    }
   }
 
   /** Adds a step to the startup timings; recorded in crashlog.rs. */
@@ -107,6 +122,8 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     mark("webview created")
+    // The next background job is hours away; the page comes first.
+    webView.postDelayed({ IndexWork.schedule(applicationContext) }, 5_000)
     // A webview is white until its first paint.
     webView.setBackgroundColor(AppTheme.background(this))
   }

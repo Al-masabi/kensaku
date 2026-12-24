@@ -313,6 +313,34 @@ fn maybe_apply_pending_reset() {
     apply_pending_reset_in(&KensakuConfig::config_dir());
 }
 
+/// The scan every launch does, held back until the home screen is drawn.
+#[cfg(target_os = "android")]
+pub mod launch_scan {
+    use crate::indexer::IndexerManager;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    static WAITING: Mutex<Option<Arc<IndexerManager>>> = Mutex::new(None);
+    /// The page may never draw, for example with the screen off.
+    const LONGEST_WAIT: Duration = Duration::from_secs(15);
+
+    pub fn after_home(manager: &Arc<IndexerManager>) {
+        *WAITING.lock().unwrap() = Some(Arc::clone(manager));
+        std::thread::spawn(|| {
+            std::thread::sleep(LONGEST_WAIT);
+            start();
+        });
+    }
+
+    /// Starts the scan if it is still waiting.
+    pub fn start() {
+        let manager = WAITING.lock().unwrap().take();
+        if let Some(manager) = manager {
+            manager.start_indexing();
+        }
+    }
+}
+
 /// Startup steps only `MainActivity.kt` can see.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -542,7 +570,11 @@ pub fn run() {
     } else {
         let manager = index_claim.open(config.clone());
         if is_setup {
+            #[cfg(not(target_os = "android"))]
             manager.start_indexing();
+            // On a phone the scan competes with the webview for the same cores.
+            #[cfg(target_os = "android")]
+            launch_scan::after_home(&manager);
         }
         (manager, None)
     };
