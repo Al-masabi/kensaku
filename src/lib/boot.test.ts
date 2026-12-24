@@ -20,8 +20,8 @@ describe("boot timings", () => {
   });
 
   it("writes the sizes and every step as text", () => {
-    const text = bootText({ version: "1.0.20", files: 12, semantic_units: 34, marks }, "UA");
-    expect(text).toContain("files: 12, semantic units: 34");
+    const text = bootText({ version: "1.0.20", files: 12, folders: 5, semantic_units: 34, marks }, "UA");
+    expect(text).toContain("files: 12, folders: 5, semantic units: 34");
     expect(text).toContain("2300 ms (+2000) metadata loaded  <- slowest");
   });
 });

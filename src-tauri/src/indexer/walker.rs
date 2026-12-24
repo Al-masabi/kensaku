@@ -341,6 +341,43 @@ pub fn is_sensitive_path(path: &std::path::Path) -> bool {
     })
 }
 
+/// Why the walk leaves an entry out before looking at anything but its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    /// Kensaku's own data or an OS data tree.
+    AppData,
+    /// Name starts with a dot.
+    Hidden,
+    /// Name is in the excluded folders list.
+    ExcludedName,
+    /// Keys and passwords, see [`SENSITIVE_NAMES`].
+    Sensitive,
+}
+
+/// The walk's own rule, shared with the report on the Health page so that the
+/// two cannot disagree. `excluded` holds lowercase names.
+pub fn skip_reason(
+    path: &std::path::Path,
+    prune_roots: &[PathBuf],
+    excluded: &HashSet<String>,
+    skip_hidden: bool,
+) -> Option<SkipReason> {
+    if starts_with_any(path, prune_roots) {
+        return Some(SkipReason::AppData);
+    }
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    if skip_hidden && name.starts_with('.') {
+        Some(SkipReason::Hidden)
+    } else if excluded.contains(&name) {
+        Some(SkipReason::ExcludedName)
+    } else if is_sensitive_name(&name) {
+        Some(SkipReason::Sensitive)
+    } else {
+        None
+    }
+}
+
 /// Walks `dirs` and returns file entries.
 ///
 /// When `include_ignored` is false (the default), `.gitignore` /
@@ -388,26 +425,10 @@ pub fn walk_directories_until(
                 let prune_roots = prunes_for_roots(dirs);
                 move |_depth, _path, _read_dir_state, children| {
                     children.retain(|dir_entry_result| {
-                        if let Ok(entry) = dir_entry_result {
-                            // Kensaku's own runtime data: never crawl it
-                            // (macOS path, see `runtime_dir_prunes`).
-                            if starts_with_any(&entry.path(), &prune_roots) {
-                                return false;
-                            }
-                            let name = entry.file_name.to_string_lossy().to_lowercase();
-                            // Belt-and-suspenders for platforms where jwalk's
-                            // hidden-entry filtering is unsupported.
-                            if skip_hidden && name.starts_with('.') {
-                                return false;
-                            }
-                            if excluded_set.contains(&name) {
-                                return false;
-                            }
-                            if is_sensitive_name(&name) {
-                                return false;
-                            }
-                        }
-                        true
+                        !dir_entry_result.as_ref().is_ok_and(|entry| {
+                            skip_reason(&entry.path(), &prune_roots, &excluded_set, skip_hidden)
+                                .is_some()
+                        })
                     });
                     // Keep cloud-only folders as entries, but never list
                     // their contents: that is a network fetch (and, for a

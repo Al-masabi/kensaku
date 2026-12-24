@@ -342,7 +342,30 @@
   "boot": {
     "title": "Startup time",
     "copy": "Copy timings",
-    "sizes": "{{files}} files · {{units}} text sections"
+    "sizes": "{{files}} files · {{folders}} folders · {{units}} text sections"
+  },
+  "coverage": {
+    "title": "Watched folders",
+    "hint": "What is in the index, and what is left out and why.",
+    "refresh": "Count again",
+    "counting": "Counting files…",
+    "none": "No folder is being watched. Add one under Folders.",
+    "failed": "The folders could not be counted.",
+    "indexed": "In the index: {{files}} files, {{folders}} folders",
+    "cannotRead": "This folder is missing or cannot be opened. Check that it exists and that Kensaku has storage access.",
+    "incomplete": "This folder is large, so the count stopped early. The real numbers are higher.",
+    "leftOut": "{{files}} files, {{folders}} folders",
+    "foldersOnly": "{{folders}} folders",
+    "reason": {
+      "unreadable": "The system does not allow opening them",
+      "app_data": "App and system data",
+      "hidden": "Hidden (name starts with a dot)",
+      "excluded_name": "In your excluded folders list",
+      "sensitive": "May hold passwords or keys",
+      "ignore_file": "Left out by an ignore file (.gitignore, .kensakuignore)",
+      "excluded_type": "Excluded file type",
+      "not_indexed_yet": "Not indexed yet"
+    }
   },
   "doctor": {
     "copyReport": "Copy report",

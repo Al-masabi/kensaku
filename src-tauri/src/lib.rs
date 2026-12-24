@@ -664,6 +664,7 @@ pub fn run() {
             commands::run_doctor,
             commands::report_boot,
             commands::get_boot_report,
+            commands::get_folder_report,
             commands::reset_all,
             commands::rebuild_index,
             commands::run_doctor_action,

@@ -342,7 +342,30 @@
   "boot": {
     "title": "启动时间",
     "copy": "复制时间",
-    "sizes": "{{files}} 个文件 · {{units}} 个文本片段"
+    "sizes": "{{files}} 个文件 · {{folders}} 个文件夹 · {{units}} 个文本片段"
+  },
+  "coverage": {
+    "title": "监视的文件夹",
+    "hint": "哪些已在索引中，哪些被跳过以及原因。",
+    "refresh": "重新统计",
+    "counting": "正在统计文件…",
+    "none": "没有监视任何文件夹。请在“文件夹”中添加。",
+    "failed": "无法统计这些文件夹。",
+    "indexed": "已索引：{{files}} 个文件，{{folders}} 个文件夹",
+    "cannotRead": "此文件夹不存在或无法打开。请确认它存在，并且 Kensaku 有存储权限。",
+    "incomplete": "此文件夹很大，统计提前停止。实际数量更多。",
+    "leftOut": "{{files}} 个文件，{{folders}} 个文件夹",
+    "foldersOnly": "{{folders}} 个文件夹",
+    "reason": {
+      "unreadable": "系统不允许打开",
+      "app_data": "应用和系统数据",
+      "hidden": "隐藏（名称以点开头）",
+      "excluded_name": "在你的排除文件夹列表中",
+      "sensitive": "可能包含密码或密钥",
+      "ignore_file": "被忽略规则文件排除（.gitignore、.kensakuignore）",
+      "excluded_type": "已排除的文件类型",
+      "not_indexed_yet": "尚未索引"
+    }
   },
   "doctor": {
     "copyReport": "复制报告",

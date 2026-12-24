@@ -34,7 +34,7 @@ export function BootTimings() {
     <Card title={t("boot.title")}>
       <div className="flex items-center justify-between gap-3 border-b border-line bg-accent-soft px-4 py-2.5">
         <p className="text-[12px] text-muted">
-          {t("boot.sizes", { files: report.files, units: report.semantic_units })}
+          {t("boot.sizes", { files: report.files, folders: report.folders, units: report.semantic_units })}
         </p>
         <button
           type="button"

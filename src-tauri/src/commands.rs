@@ -370,22 +370,19 @@ pub async fn get_indexing_status(state: State<'_, AppState>) -> Result<IndexingS
     Ok(state.indexer.get_status())
 }
 
+/// Files and folders in the index. `metadata.len()` is both together.
+fn indexed_counts(indexer: &crate::indexer::IndexerManager) -> (usize, usize) {
+    let metadata = indexer.metadata.read();
+    let folders = (0..metadata.len())
+        .filter(|i| metadata.node(*i as u32).is_dir())
+        .count();
+    (metadata.len() - folders, folders)
+}
+
 pub fn stats_for(indexer: &crate::indexer::IndexerManager) -> Result<serde_json::Value, String> {
     let status = indexer.get_status();
 
-    let (files, dirs) = {
-        let metadata = indexer.metadata.read();
-        let mut files = 0u64;
-        let mut dirs = 0u64;
-        for i in 0..metadata.len() {
-            if metadata.node(i as u32).is_dir() {
-                dirs += 1;
-            } else {
-                files += 1;
-            }
-        }
-        (files, dirs)
-    };
+    let (files, dirs) = indexed_counts(indexer);
 
     let semantic_units = indexer.unit_store.read().len() as u64;
     // Real Tantivy document count, independent of the current session's
@@ -1975,18 +1972,36 @@ pub async fn run_doctor(state: State<'_, AppState>) -> Result<crate::doctor::Doc
 pub struct BootReport {
     pub version: String,
     pub files: usize,
+    pub folders: usize,
     pub semantic_units: usize,
     pub marks: Vec<crate::crashlog::BootMark>,
 }
 
 #[tauri::command]
 pub async fn get_boot_report(state: State<'_, AppState>) -> Result<BootReport, String> {
+    let (files, folders) = indexed_counts(&state.indexer);
     Ok(BootReport {
         version: env!("CARGO_PKG_VERSION").to_string(),
-        files: state.indexer.metadata.read().len(),
+        files,
+        folders,
         semantic_units: state.indexer.unit_store.read().len(),
         marks: crate::crashlog::boot_marks(),
     })
+}
+
+/// What each watched folder contributes to the index and what is left out.
+#[tauri::command]
+pub async fn get_folder_report(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::indexer::coverage::FolderReport>, String> {
+    if state.daemon.is_some() {
+        return Err("the index is held by the background daemon".to_string());
+    }
+    // Lists every watched folder on disk; keep it off the async runtime.
+    let indexer = std::sync::Arc::clone(&state.indexer);
+    tauri::async_runtime::spawn_blocking(move || crate::indexer::coverage::report(&indexer))
+        .await
+        .map_err(|e| format!("folder report failed: {e}"))
 }
 
 /// Milestones only the web page can see, as `(name, Unix time in ms)`.

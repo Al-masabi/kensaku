@@ -1,6 +1,7 @@
 pub mod arena;
 pub mod burst;
 pub mod content;
+pub mod coverage;
 pub mod extract;
 pub mod ignore;
 pub mod metadata;

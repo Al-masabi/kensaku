@@ -9,6 +9,7 @@ export interface BootMark {
 export interface BootReport {
   version: string;
   files: number;
+  folders: number;
   semantic_units: number;
   marks: BootMark[];
 }
@@ -62,7 +63,7 @@ export function bootSteps(marks: BootMark[]): BootStep[] {
 export function bootText(report: BootReport, userAgent: string): string {
   return [
     `Kensaku ${report.version} startup`,
-    `files: ${report.files}, semantic units: ${report.semantic_units}`,
+    `files: ${report.files}, folders: ${report.folders}, semantic units: ${report.semantic_units}`,
     ...bootSteps(report.marks).map(
       (step) =>
         `${step.at_ms} ms (+${step.took_ms}) ${step.name}${step.slowest ? "  <- slowest" : ""}`,

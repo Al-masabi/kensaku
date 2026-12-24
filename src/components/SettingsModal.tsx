@@ -40,6 +40,7 @@ import { StorageScope } from "./StorageScope";
 import { OcrField } from "./settings/ocr";
 import { StatsForNerds } from "./settings/stats";
 import { BootTimings } from "./settings/boot";
+import { FolderCoverage } from "./settings/coverage";
 import { DoctorSection } from "./settings/doctor";
 import { ModelFilesCard } from "./settings/models";
 import { formatBytes, formatComma } from "../lib/format";
@@ -289,6 +290,7 @@ function renderSection(
       return (
         <>
           <DoctorSection />
+          <FolderCoverage />
           <BootTimings />
           <StatsForNerds />
           <BetaSection config={config} setConfig={setConfig} />

@@ -152,8 +152,18 @@ const handlers: Record<string, (a: any) => unknown> = {
   find_duplicates: () => [],
   run_doctor: () => ({ checks: [], summary: { ok: 0, warn: 0, fail: 0 } }),
   report_boot: () => null,
+  get_folder_report: () => [
+    {
+      path: "/storage/emulated/0/Documents", readable: true, complete: true, files: 5, folders: 2,
+      left_out: [
+        { reason: "hidden", files: 14, folders: 1, examples: [".thumbnails"] },
+        { reason: "excluded_type", files: 3, folders: 0, examples: ["old/cache.db", "setup.exe", "run.dll"] },
+      ],
+    },
+    { path: "/storage/emulated/0/Downloads", readable: false, complete: true, files: 0, folders: 0, left_out: [] },
+  ],
   get_boot_report: () => ({
-    version: "1.0.20", files: 48213, semantic_units: 90311,
+    version: "1.0.20", files: 48213, folders: 3120, semantic_units: 90311,
     marks: [
       { name: "activity created", at_ms: 210 }, { name: "rust entry", at_ms: 330 },
       { name: "metadata loaded", at_ms: 1480 }, { name: "vectors loaded", at_ms: 3620 },
