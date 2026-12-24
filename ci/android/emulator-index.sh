@@ -54,7 +54,7 @@ $(adb shell dumpsys activity services "$PKG" | grep -E 'ServiceRecord|isForegrou
 --- jobs
 $(adb shell dumpsys jobscheduler "$PKG" | grep -E 'JOB #|Running for|Enqueue time|Run time|Unsatisfied|foreground' | cut -c1-170 | head -n 16)
 --- workers
-$(adb logcat -d -v time | grep -E 'KensakuIndexWork|WM-WorkerWrapper|WM-SystemFgDispatcher|LockBusy|ActivityManager: Killing.*kensaku|Start proc.*kensaku' | cut -c1-230 | tail -n 24)"
+$(adb logcat -d -v time | grep -E 'KensakuIndexWork|WM-WorkerWrapper.*kensaku|WM-SystemFgDispatcher.*(Started|Stopping)|LockBusy|ActivityManager: Killing.*kensaku|Start proc.*kensaku' | cut -c1-230 | tail -n 24)"
 }
 
 STEP="index the documents"
@@ -122,8 +122,8 @@ sleep 2
 why_alive "before am kill"
 adb shell am kill "$PKG"
 sleep 2
-why_alive "2 s after am kill"
 [ -z "$(adb shell pidof "$PKG" | tr -d '\r')" ] || {
+  why_alive "2 s after am kill"
   # Tells a slow stop from something that keeps holding the process.
   sleep 20
   adb shell am kill "$PKG"
@@ -134,12 +134,41 @@ why_alive "2 s after am kill"
 printf 'background-work-close-token\n' > "$TMP/background-work.txt"
 adb push "$TMP/background-work.txt" "$DOCS/background-work.txt" >/dev/null ||
   fail "could not add the closed-app indexing fixture"
-wait_log 'KensakuIndexWork.*background reconcile completed' 150 ||
+wait_log 'KensakuIndexWork.*background reconcile completed' 150 || {
+  why_alive "when the closed-app job was given up"
   fail "WorkManager did not complete the closed-app Rust index scan"
+}
+why_alive "after the closed-app job"
 launch
 wait_log '\[boot\] UI ready' 60 || fail "app did not reopen after the WorkManager scan"
 expect background-work-close-token background-work.txt 60 ||
   fail "content written while the app process was closed was not searchable"
+
+# The window and the job share one process here. Many new files keep the scan
+# busy, so that both want the index at the same moment.
+STEP="WorkManager and the open app share one index"
+# Safe here: the job is only scheduled after this stop.
+adb shell am force-stop "$PKG"
+mkdir -p "$TMP/both"
+for n in $(seq 1 1500); do printf 'shared note %s\n' "$n"; done | split -l 1 -a 4 - "$TMP/both/note-"
+for f in "$TMP"/both/note-*; do mv "$f" "$f.txt"; done
+printf 'both-running-token\n' > "$TMP/both/both-running.txt"
+adb push "$TMP/both" "$DOCS/" >/dev/null || fail "cannot add the files for the shared scan"
+launch
+adb shell am start -n "$PKG/.mob.OpenProbeActivity" -e mode schedule-index -e delay 0 >/dev/null
+wait_log 'KensakuIndexWork.*background reconcile started' 60 || fail "the job did not start next to the open app"
+PID="$(adb shell pidof "$PKG" | tr -d '\r')"
+wait_log 'KensakuIndexWork.*background reconcile completed' 150 || fail "the job did not finish next to the open app"
+wait_log '\[boot\] UI ready' 60 || fail "the app did not become ready next to the job"
+expect both-running-token both-running.txt 60 ||
+  fail "a file indexed while the app and the job ran was not found:
+$LOG"
+[ "$(adb shell pidof "$PKG" | tr -d '\r')" = "$PID" ] || fail "the process ended while the job ran"
+BOTH="$(since -v time | grep -E 'KensakuIndexWork|UI ready|full-text index open|background scan finished|Finished initial|LockBusy|Failed to create' | cut -c1-200)"
+report notice "The app and the job together" "$BOTH"
+grep -qE 'LockBusy|Failed to create' <<< "$BOTH" && fail "the index was opened twice:
+$BOTH"
+adb shell rm -r "$DOCS/both"
 
 # prepare, change, check <tag>: one new, one renamed and one deleted file. Words, not names,
 # are searched, so a hit means the content was read.

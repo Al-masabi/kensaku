@@ -378,12 +378,18 @@ Done:
    finds PDF, DOCX and text files by Arabic and English words inside them; new,
    renamed and deleted files, both while the app is open and after they changed
    while it was closed.
+4. **Indexing while the app is closed (#43, #47)** — `IndexWork.kt` runs a scan
+   every 6 hours at the earliest, first 6 hours after the app was opened, which
+   scans by itself. The window and the job run in one process, so they share
+   one `IndexerManager` (`indexer/owner.rs`); two of them failed with Tantivy's
+   `LockBusy`. Tested by `tests/single_owner.rs` and by `emulator-index`, with
+   the app closed and with both running. Android 12 and later refuse the
+   foreground service while the app is closed; the job then has 10 minutes and
+   the next one goes on. **Not tested on a phone**, where the maker's battery
+   settings may delay or stop it.
 
 Not done:
 
-- **Nothing is indexed while the app is closed.** Changes are picked up when it
-  is opened again. The foreground service and the WorkManager job (#43, #47)
-  are still to be written.
 - Android battery pacing is not yet complete: generic sysfs/load probes are now enabled for Android in `util/power.rs`, but they are not BatteryManager-backed and have not been verified on device. Implement BatteryManager integration (#44, #45).
 - A signed optimized arm64 release APK build has been added alongside debug, using the fixed debug signing identity for install-over continuity; CI/device verification is pending.
 - Arabic spelling variants (أ/ا, ة/ه, diacritics) must match exactly until
