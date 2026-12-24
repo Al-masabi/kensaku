@@ -26,7 +26,7 @@ class OpenProbeActivity : Activity() {
             val mode = intent?.getStringExtra("mode") ?: "view"
             val err = when {
                 mode == "schedule-index" -> {
-                    IndexWork.enqueueTest(this)
+                    IndexWork.enqueueTest(this, intent?.getStringExtra("delay")?.toLong() ?: 15)
                     null
                 }
                 mode == "finish-main" -> {

@@ -31,7 +31,9 @@ object IndexWork {
   private const val NOTIFICATION_ID = 6417
 
   fun schedule(context: Context) {
+    // The app scans when it opens; the job covers the time after that.
     val request = PeriodicWorkRequestBuilder<IndexWorker>(6, TimeUnit.HOURS)
+      .setInitialDelay(6, TimeUnit.HOURS)
       .setConstraints(constraints(context))
       .build()
     WorkManager.getInstance(context).enqueueUniquePeriodicWork(
@@ -39,10 +41,10 @@ object IndexWork {
     )
   }
 
-  /** Debug-only deterministic trigger used by the emulator's closed-app test. */
-  fun enqueueTest(context: Context) {
+  /** Debug-only trigger for the emulator tests. */
+  fun enqueueTest(context: Context, delaySeconds: Long) {
     val request = OneTimeWorkRequestBuilder<IndexWorker>()
-      .setInitialDelay(15, TimeUnit.SECONDS)
+      .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
       .setConstraints(constraints(context))
       .build()
     WorkManager.getInstance(context).enqueue(request)
@@ -85,7 +87,8 @@ class IndexWorker(context: Context, params: WorkerParameters) : Worker(context, 
       return Result.retry()
     }
     return try {
-      setForegroundAsync(foregroundInfo()).get(10, TimeUnit.SECONDS)
+      goForeground()
+      Log.i("KensakuIndexWork", "background reconcile started")
       val external = applicationContext.getExternalFilesDir(null)?.absolutePath ?: ""
       val ok = runNativeIndex(applicationContext.filesDir.absolutePath, external)
       if (ok) {
@@ -98,6 +101,19 @@ class IndexWorker(context: Context, params: WorkerParameters) : Worker(context, 
     } catch (error: Exception) {
       Log.e("KensakuIndexWork", "background reconcile failed", error)
       Result.retry()
+    }
+  }
+
+  /**
+   * Lifts the 10 minute limit of a job. Android 12 and later refuse it while
+   * the app is closed; the scan is incremental, so the next run goes on from
+   * where a stopped one ended.
+   */
+  private fun goForeground() {
+    try {
+      setForegroundAsync(foregroundInfo()).get(10, TimeUnit.SECONDS)
+    } catch (error: Exception) {
+      Log.i("KensakuIndexWork", "running as a plain job: ${error.cause ?: error}")
     }
   }
 
