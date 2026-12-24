@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { scriptStarted } from "./bootClock";
 
 export interface BootMark {
   name: string;
@@ -18,6 +19,24 @@ export const BACKGROUND_MARK = "background scan finished";
 /** Sends milestones only the page can see: name and Unix time in ms. */
 export function reportBoot(...marks: [string, number][]) {
   invoke("report_boot", { marks }).catch(() => undefined);
+}
+
+/** What the browser itself recorded while it opened the page. */
+export function pageMarks(): [string, number][] {
+  const marks: [string, number][] = [["page opened", performance.timeOrigin]];
+  const add = (name: string, at: number | undefined) => {
+    if (at) marks.push([name, performance.timeOrigin + at]);
+  };
+  const page = performance.getEntriesByType("navigation")[0] as
+    | PerformanceNavigationTiming
+    | undefined;
+  add("html received", page?.responseEnd);
+  add("splash painted", performance.getEntriesByName("first-contentful-paint")[0]?.startTime);
+  const script = document.querySelector<HTMLScriptElement>('script[type="module"][src]');
+  const file = script && performance.getEntriesByName(script.src)[0];
+  add("script received", (file as PerformanceResourceTiming | null | undefined)?.responseEnd);
+  marks.push(["script started", scriptStarted]);
+  return marks;
 }
 
 export interface BootStep extends BootMark {

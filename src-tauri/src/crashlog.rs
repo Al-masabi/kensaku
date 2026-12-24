@@ -341,6 +341,18 @@ pub fn boot_page_marks(marks: &[(String, f64)]) {
     }
 }
 
+/// Records a milestone taken by `MainActivity.kt`, whose clock is
+/// `SystemClock.elapsedRealtime()`. Works before [`boot_start`] has run.
+#[cfg(target_os = "android")]
+pub fn boot_native_mark(phase: &str, elapsed_realtime_ms: u64) {
+    let start = std::env::var("KENSAKU_ANDROID_START_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok());
+    if let Some(start) = start {
+        boot_mark_at(phase, elapsed_realtime_ms.saturating_sub(start));
+    }
+}
+
 /// The milestones of this launch so far, in order.
 pub fn boot_marks() -> Vec<BootMark> {
     BOOT_MARKS.lock().unwrap().clone()

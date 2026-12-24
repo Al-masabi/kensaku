@@ -4,3 +4,6 @@
 -keep class androidx.room.** { *; }
 -keep class androidx.work.** { *; }
 -keep class com.gochi.kensaku.mob.IndexWorker { *; }
+
+# Called from Rust by name (lib.rs).
+-keepclassmembers class com.gochi.kensaku.MainActivity { native <methods>; }

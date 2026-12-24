@@ -62,6 +62,10 @@ class MainActivity : TauriActivity() {
     batteryReceiver.onReceive(this, initialBattery)
     IndexWork.schedule(applicationContext)
     setContentView(loadingView())
+    // The main thread is free from here on; the webview is built on it.
+    if (Build.VERSION.SDK_INT >= 29) {
+      window.decorView.viewTreeObserver.registerFrameCommitCallback { mark("loading screen drawn") }
+    }
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
       val bars = insets.getInsets(
         WindowInsetsCompat.Type.systemBars() or
@@ -71,7 +75,16 @@ class MainActivity : TauriActivity() {
       view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
       WindowInsetsCompat.CONSUMED
     }
+    mark("activity ready")
   }
+
+  /** Adds a step to the startup timings; recorded in crashlog.rs. */
+  private fun mark(name: String) {
+    Log.i("KensakuBoot", name)
+    runCatching { bootMark(name, SystemClock.elapsedRealtime()) }
+  }
+
+  private external fun bootMark(name: String, elapsedRealtimeMs: Long)
 
   /** For the startup timings on the Health page; read in crashlog.rs. */
   private fun exportLaunchTimes() {
@@ -93,7 +106,7 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
-    Log.i("KensakuBoot", "webview created")
+    mark("webview created")
     // A webview is white until its first paint.
     webView.setBackgroundColor(AppTheme.background(this))
   }

@@ -1287,6 +1287,8 @@ pub async fn apply_window_mode(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn is_setup_complete() -> Result<bool, String> {
+    // The first call the page makes that the home screen waits for.
+    crate::crashlog::boot_mark("setup question received");
     Ok(KensakuConfig::is_setup_done())
 }
 

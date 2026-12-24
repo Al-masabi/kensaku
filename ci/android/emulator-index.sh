@@ -85,6 +85,10 @@ tap_text 'widget\.(EditText|AutoCompleteTextView)' || fail "release APK search f
 adb shell input text reimbursement
 wait_text '^1 result$' 30 || fail "release APK did not search indexed document content"
 
+STEP="startup time of the release build"
+STARTUP="$(startup_table 7)" || fail "$STARTUP"
+report notice "Release startup, median of 7 cold starts (ms)" "$STARTUP"
+
 # Restore the debuggable build only for the DevTools-backed detailed assertions
 # below; update installs must retain the same private data in both directions.
 adb shell am force-stop "$PKG"

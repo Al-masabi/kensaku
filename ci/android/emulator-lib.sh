@@ -201,6 +201,38 @@ for line in sys.stdin:
 '
 }
 
+# startup_table <launches>: cold starts of the installed build, as the median
+# (fastest-slowest) of every milestone. Read from the app's own log, which is
+# what the Health page shows, so it works on a release build. Needs adb root.
+startup_table() {
+  local log="$CFGDIR/kensaku.log" all="$TMP/startup.txt" run deadline
+  : > "$all"
+  for run in $(seq "$1"); do
+    adb shell am force-stop "$PKG"
+    sleep 3
+    adb shell "echo > $log"
+    launch >/dev/null
+    deadline=$((SECONDS + 60))
+    until adb shell cat "$log" | grep -q 'boot: home painted'; do
+      [ $SECONDS -lt $deadline ] || { echo "launch $run never painted the home"; return 1; }
+      sleep 1
+    done
+    sleep 2
+    adb shell cat "$log" >> "$all"
+  done
+  python3 - "$all" <<'PY'
+import re, statistics, sys
+times = {}
+for name, at in re.findall(r"boot: (.+) at (\d+)ms", open(sys.argv[1]).read()):
+    times.setdefault(name, []).append(int(at))
+last = 0
+for name, all_at in sorted(times.items(), key=lambda item: statistics.median(item[1])):
+    at = round(statistics.median(all_at))
+    print(f"{at:6} (+{at - last}) {name} ({min(all_at)}-{max(all_at)})")
+    last = at
+PY
+}
+
 # A finished setup. Every field without a serde default is required: a config that misses one
 # counts as corrupt and is replaced by defaults, which would pass this step
 # without testing anything. The watched folder is checked below to catch that.

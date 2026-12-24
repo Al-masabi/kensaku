@@ -29,7 +29,7 @@ import { CategoryChips } from "./components/CategoryChips";
 import { ResultControls } from "./components/ResultControls";
 import { VirtualGrid } from "./components/VirtualGrid";
 import { FileRow } from "./components/FileRow";
-import { reportBoot } from "./lib/boot";
+import { pageMarks, reportBoot } from "./lib/boot";
 import { rangeSelect, toggle, type SelectMods } from "./lib/selection";
 import { normalizeTheme } from "./hooks/useTheme";
 import { useLanguage } from "./hooks/useLanguage";
@@ -87,7 +87,7 @@ function putSnippet(
   }
 }
 
-function App() {
+function App({ scriptReady }: { scriptReady: number }) {
   const { t } = useTranslation("search");
   const { t: tc } = useTranslation("common");
   const { t: te } = useTranslation("errors");
@@ -156,11 +156,23 @@ function App() {
      the setup state is known the app renders an empty page. The log line makes
      a slow startup measurable from the phone's log. */
   const booting = isSetupComplete === null;
+  const bootTimes = useRef({ mounted: 0, answered: 0 });
   useEffect(() => {
     if (booting) return;
     document.getElementById("boot-splash")?.remove();
     console.log(`[boot] UI ready at ${Math.round(performance.now())}ms`);
-    reportBoot(["page opened", performance.timeOrigin], ["home shown", Date.now()]);
+    const { mounted, answered } = bootTimes.current;
+    reportBoot(
+      ...pageMarks(),
+      ["script ready", scriptReady],
+      ["app mounted", mounted],
+      ["setup answer received", answered],
+      ["home shown", Date.now()],
+    );
+    // The second frame starts once the first one with the home has been drawn.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => reportBoot(["home painted", Date.now()])),
+    );
   }, [booting]);
   /* The backend config is the durable copy of the theme — localStorage does
      not survive the launcher destroying its webview on hide. Re-apply the
@@ -295,8 +307,10 @@ function App() {
   /* ---------------- setup gating ---------------- */
 
   const checkSetup = useCallback(async () => {
+    bootTimes.current.mounted ||= Date.now();
     try {
       const done = await invoke<boolean>("is_setup_complete");
+      bootTimes.current.answered ||= Date.now();
       setIsSetupComplete(done);
     } catch (err) {
       console.error("Failed to check setup:", err);

@@ -313,6 +313,20 @@ fn maybe_apply_pending_reset() {
     apply_pending_reset_in(&KensakuConfig::config_dir());
 }
 
+/// Startup steps only `MainActivity.kt` can see.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_gochi_kensaku_MainActivity_bootMark(
+    mut env: jni::JNIEnv<'_>,
+    _activity: jni::objects::JObject<'_>,
+    name: jni::objects::JString<'_>,
+    elapsed_realtime_ms: jni::sys::jlong,
+) {
+    if let Ok(name) = env.get_string(&name) {
+        crashlog::boot_native_mark(&name.to_string_lossy(), elapsed_realtime_ms.max(0) as u64);
+    }
+}
+
 /// Extraction limits and engines are process-wide, not part of the manager.
 fn apply_extraction_settings(config: &KensakuConfig) {
     indexer::extract::set_ocr_enabled(config.ocr_enabled);
