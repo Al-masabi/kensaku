@@ -5,6 +5,7 @@ pub mod extract;
 pub mod ignore;
 pub mod metadata;
 pub mod metadata_db;
+pub mod owner;
 pub mod tokenizer;
 pub mod walker;
 pub mod watcher;
@@ -733,14 +734,16 @@ impl IndexerManager {
         *last = Instant::now();
     }
 
-    pub fn start_indexing(&self) {
+    /// Starts a scan on its own thread. False when none was started: setup is
+    /// unfinished, the index is not writable, or a scan is already running.
+    pub fn start_indexing(&self) -> bool {
         // Never crawl before the setup wizard has run: a fresh or corrupt
         // config falls back to the default roots (the home directory), and
         // scanning/watching those before the user has chosen their folders
         // is exactly the wrong behavior (it once went through `~\AppData`
         // and network/MTP devices on Windows).
         if !self.config.read().is_setup_complete {
-            return;
+            return false;
         }
         if !self
             .content_index
@@ -749,11 +752,11 @@ impl IndexerManager {
             .map(|index| index.is_writable())
             .unwrap_or(false)
         {
-            return;
+            return false;
         }
         if self.is_running.swap(true, Ordering::SeqCst) {
             // Already running
-            return;
+            return false;
         }
         self.cancel_requested.store(false, Ordering::SeqCst);
 
@@ -1736,6 +1739,7 @@ impl IndexerManager {
                 Arc::clone(&query_in_flight),
             );
         });
+        true
     }
 
     /// Rebuilds the index in place and starts a fresh crawl, with no process

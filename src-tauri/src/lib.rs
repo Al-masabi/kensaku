@@ -313,9 +313,23 @@ fn maybe_apply_pending_reset() {
     apply_pending_reset_in(&KensakuConfig::config_dir());
 }
 
-/// JNI entry point used by Android WorkManager when the UI process is not running.
-/// It uses the same Rust index implementation and private app data directory;
-/// Kotlin owns battery/charging constraints and the foreground notification.
+/// Extraction limits and engines are process-wide, not part of the manager.
+fn apply_extraction_settings(config: &KensakuConfig) {
+    indexer::extract::set_ocr_enabled(config.ocr_enabled);
+    indexer::extract::image::set_ocr_max_image_bytes(config.ocr_max_image_bytes);
+    indexer::extract::set_ocr_languages(config.ocr_languages.clone());
+    indexer::extract::set_content_caps(
+        config.content_max_file_size_mb,
+        config.content_max_text_bytes,
+        config.content_csv_head_rows,
+    );
+    crate::embed::set_max_semantic_units(config.content_max_semantic_units);
+    ocr::set_engine(&config.ocr_engine);
+}
+
+/// The WorkManager job (`IndexWork.kt`). It may run in a process of its own or
+/// next to an open window, so it goes through [`indexer::owner`]. Kotlin owns
+/// the battery constraints and the notification.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_gochi_kensaku_mob_IndexWorker_runNativeIndex(
@@ -324,63 +338,50 @@ pub extern "system" fn Java_com_gochi_kensaku_mob_IndexWorker_runNativeIndex(
     files_dir: jni::objects::JString<'_>,
     external_dir: jni::objects::JString<'_>,
 ) -> jni::sys::jboolean {
-    use std::time::{Duration, Instant};
-
-    let Ok(files_dir) = env.get_string(&files_dir) else {
-        return jni::sys::JNI_FALSE;
-    };
-    let Ok(external_dir) = env.get_string(&external_dir) else {
-        return jni::sys::JNI_FALSE;
-    };
-    let files_dir = files_dir.to_string_lossy().into_owned();
-    let external_dir = external_dir.to_string_lossy().into_owned();
-    // The worker may run in a cold process; MainActivity normally seeds these
-    // before Rust starts, so reproduce that exact path setup here.
-    unsafe {
-        std::env::set_var("KENSAKU_ANDROID_FILES_DIR", files_dir);
-        std::env::set_var("KENSAKU_ANDROID_EXTERNAL_DIR", external_dir);
+    let run = std::panic::AssertUnwindSafe(|| {
+        let claim = indexer::owner::claim();
+        let manager = match claim.current() {
+            Some(manager) => {
+                drop(claim);
+                manager
+            }
+            None => {
+                // MainActivity sets these before Rust starts; without a window
+                // nobody has.
+                for (name, value) in [
+                    ("KENSAKU_ANDROID_FILES_DIR", &files_dir),
+                    ("KENSAKU_ANDROID_EXTERNAL_DIR", &external_dir),
+                ] {
+                    let Ok(value) = env.get_string(value) else {
+                        return false;
+                    };
+                    if std::env::var_os(name).is_none() {
+                        unsafe { std::env::set_var(name, value.to_string_lossy().into_owned()) };
+                    }
+                }
+                crate::util::memory::configure_allocator();
+                maybe_apply_pending_rebuild();
+                maybe_apply_pending_reset();
+                let config = KensakuConfig::load();
+                if !config.is_setup_complete || config.watched_dirs.is_empty() {
+                    return true;
+                }
+                apply_extraction_settings(&config);
+                claim.open(config)
+            }
+        };
+        indexer::owner::reconcile(&manager, || {
+            env.call_method(&worker, "isStopped", "()Z", &[])
+                .and_then(|value| value.z())
+                .unwrap_or(true)
+        })
+    });
+    // A panic must not cross into Java: it would take an open window down too.
+    if std::panic::catch_unwind(run).unwrap_or(false) {
+        jni::sys::JNI_TRUE
+    } else {
+        jni::sys::JNI_FALSE
     }
-    crate::util::memory::configure_allocator();
-    let config = crate::config::KensakuConfig::load();
-    if !config.is_setup_complete || config.watched_dirs.is_empty() {
-        return jni::sys::JNI_FALSE;
-    }
-    crate::indexer::extract::set_ocr_enabled(config.ocr_enabled);
-    crate::indexer::extract::image::set_ocr_max_image_bytes(config.ocr_max_image_bytes);
-    crate::indexer::extract::set_ocr_languages(config.ocr_languages.clone());
-    crate::indexer::extract::set_content_caps(
-        config.content_max_file_size_mb,
-        config.content_max_text_bytes,
-        config.content_csv_head_rows,
-    );
-    crate::embed::set_max_semantic_units(config.content_max_semantic_units);
-    crate::ocr::set_engine(&config.ocr_engine);
-
-    let manager = crate::indexer::IndexerManager::new(config);
-    if manager.content_index.read().is_none() {
-        return jni::sys::JNI_FALSE;
-    }
-    manager.start_indexing();
-    let deadline = Instant::now() + Duration::from_secs(4 * 60 * 60);
-    let mut observed_running = false;
-    while Instant::now() < deadline {
-        let stopped = env
-            .call_method(&worker, "isStopped", "()Z", &[])
-            .and_then(|value| value.z())
-            .unwrap_or(true);
-        if stopped {
-            manager.request_cancel();
-            return jni::sys::JNI_FALSE;
-        }
-        let running = manager.status.read().is_indexing;
-        observed_running |= running;
-        if observed_running && !running {
-            return jni::sys::JNI_TRUE;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    manager.request_cancel();
-    jni::sys::JNI_FALSE
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -427,8 +428,13 @@ pub fn run() {
 
     commands::init_process_start();
 
-    maybe_apply_pending_rebuild();
-    maybe_apply_pending_reset();
+    // Held until the index is open below. On Android a background job may have
+    // opened it already, and files in use must not be cleared.
+    let index_claim = indexer::owner::claim();
+    if index_claim.current().is_none() {
+        maybe_apply_pending_rebuild();
+        maybe_apply_pending_reset();
+    }
 
     // Reclaim what past upgrades left behind. Best-effort: a failure here must
     // never stop startup.
@@ -476,16 +482,7 @@ pub fn run() {
         config.is_setup_complete, config.app_mode, config.ocr_enabled, config.ocr_engine
     ));
     crashlog::boot_mark("config loaded");
-    indexer::extract::set_ocr_enabled(config.ocr_enabled);
-    indexer::extract::image::set_ocr_max_image_bytes(config.ocr_max_image_bytes);
-    indexer::extract::set_ocr_languages(config.ocr_languages.clone());
-    indexer::extract::set_content_caps(
-        config.content_max_file_size_mb,
-        config.content_max_text_bytes,
-        config.content_csv_head_rows,
-    );
-    crate::embed::set_max_semantic_units(config.content_max_semantic_units);
-    ocr::set_engine(&config.ocr_engine);
+    apply_extraction_settings(&config);
 
     // Self-heal on launch, without surprise downloads. HTTP downloads only
     // happen when the user actually enabled OCR:
@@ -523,12 +520,13 @@ pub fn run() {
     let open_window_on_start = !is_setup || config.app_mode == "app";
 
     let (indexer_manager, daemon_client) = if daemon_available {
+        drop(index_claim);
         (
             Arc::new(IndexerManager::new_readonly(config.clone())),
             Some(crate::daemon::DaemonClient),
         )
     } else {
-        let manager = Arc::new(IndexerManager::new(config.clone()));
+        let manager = index_claim.open(config.clone());
         if is_setup {
             manager.start_indexing();
         }
