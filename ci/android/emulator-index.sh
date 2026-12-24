@@ -139,6 +139,10 @@ wait_log 'KensakuIndexWork.*background reconcile completed' 150 || {
   fail "WorkManager did not complete the closed-app Rust index scan"
 }
 why_alive "after the closed-app job"
+# Opening the app scans too, so ask before that what the job itself has read.
+SCAN="$(adb shell cat "$CFGDIR/crawl-last.json" | tr -d ' \r\n')"
+report notice "What the closed-app job read" "$SCAN"
+grep -qE '"new_files":[1-9]' <<< "$SCAN" || fail "the job finished without reading the new file: $SCAN"
 launch
 wait_log '\[boot\] UI ready' 60 || fail "app did not reopen after the WorkManager scan"
 expect background-work-close-token background-work.txt 60 ||
