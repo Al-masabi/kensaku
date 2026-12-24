@@ -44,6 +44,17 @@ expect() {
 "
 }
 
+# why_alive <when>: what Android and WorkManager say about the process.
+why_alive() {
+  report notice "Process state $1" "pid: $(adb shell pidof "$PKG")
+--- importance
+$(adb shell dumpsys activity processes "$PKG" | grep -E 'ProcessRecord|oom adj|oom: max|curProcState|adjType|adjSource|hasForegroundServices|mHasForegroundServices|fgServiceTypes|Services:|- ServiceRecord' | cut -c1-170 | head -n 16)
+--- services
+$(adb shell dumpsys activity services "$PKG" | grep -E 'ServiceRecord|isForeground|startRequested|createTime' | cut -c1-170 | head -n 8)
+--- workers
+$(adb logcat -d -v time | grep -E 'KensakuIndexWork|WM-WorkerWrapper|WM-SystemFgDispatcher|LockBusy|ActivityManager: Killing.*kensaku|Start proc.*kensaku' | cut -c1-230 | tail -n 24)"
+}
+
 STEP="index the documents"
 adb shell mkdir -p $DOCS
 for f in "$FIXTURES"/*.pdf "$FIXTURES"/*.docx "$FIXTURES"/*.txt; do
@@ -108,7 +119,15 @@ adb shell input keyevent KEYCODE_HOME
 sleep 2
 adb shell am kill "$PKG"
 sleep 2
-[ -z "$(adb shell pidof "$PKG" | tr -d '\r')" ] || fail "the app process did not stop before the background work"
+why_alive "2 s after am kill"
+[ -z "$(adb shell pidof "$PKG" | tr -d '\r')" ] || {
+  # Tells a slow stop from something that keeps holding the process.
+  sleep 20
+  adb shell am kill "$PKG"
+  sleep 2
+  why_alive "after a second am kill, 24 s later"
+  fail "the app process did not stop before the background work"
+}
 printf 'background-work-close-token\n' > "$TMP/background-work.txt"
 adb push "$TMP/background-work.txt" "$DOCS/background-work.txt" >/dev/null ||
   fail "could not add the closed-app indexing fixture"
