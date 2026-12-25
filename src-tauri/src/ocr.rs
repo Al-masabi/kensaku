@@ -100,8 +100,10 @@ fn runtime_file_name() -> String {
 /// parent of any app `.so` (`…/lib/arm64/libkensaku_lib.so`) is the directory
 /// the linker searches — `/data/app/~~…/com.gochi.kensaku-…/lib/arm64/`.
 ///
-/// `None` on desktop, and on Android when the maps file cannot be read; the
-/// caller then falls back to `dlopen` by bare soname.
+/// Android 10+ usually maps the libraries straight out of the APK as
+/// `…/base.apk!/lib/…`, which is not a file path at all; those entries are
+/// skipped, and the probe then relies on `dlopen` by bare soname (the normal
+/// case on a modern phone). `None` on desktop too.
 fn android_lib_dir() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
@@ -123,7 +125,7 @@ fn android_lib_dir() -> Option<PathBuf> {
 fn native_lib_dir_from_maps(maps: &str) -> Option<PathBuf> {
     maps.lines().find_map(|line| {
         let path = line.split_whitespace().last()?;
-        if !path.ends_with(".so") || !path.starts_with("/data/") {
+        if !path.ends_with(".so") || !path.starts_with("/data/") || path.contains('!') {
             return None;
         }
         let dir = Path::new(path).parent()?;
@@ -771,6 +773,13 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(native_lib_dir_from_maps(&desktop), None);
+
+        // Android 10+ maps the libraries straight out of the APK
+        // (`…/base.apk!/lib/x86_64/…`): not a file path, so discovery relies on
+        // the dlopen-by-soname fallback there.
+        let zipped =
+            "/data/app/~~AbC==/com.gochi.kensaku-XyZ==/base.apk!/lib/x86_64/libonnxruntime.so";
+        assert_eq!(native_lib_dir_from_maps(zipped), None);
     }
 
     #[cfg(feature = "accurate-ocr")]

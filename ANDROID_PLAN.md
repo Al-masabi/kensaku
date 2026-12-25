@@ -426,10 +426,17 @@ Done:
    `/proc/self/exe` is the zygote's `app_process64`, so the desktop rule ("next
    to the executable") looks in `/system/bin`. `android_lib_dir()` reads
    `/proc/self/maps` and takes the parent of any app `.so` under
-   `/data/…/lib/<abi>/`, and when that yields nothing the probe falls back to
-   `dlopen("libonnxruntime.so")` by bare soname, which the app's linker
-   namespace resolves. The parser is unit-tested on the host with real maps
-   content (`android_library_directory_comes_from_the_maps_file`).
+   `/data/…/lib/<abi>/`; Android 10+ maps the libraries straight out of the APK
+   (`…/base.apk!/lib/x86_64/…`), which is not a file path, so those entries are
+   skipped and the probe falls back to `dlopen("libonnxruntime.so")` by bare
+   soname, resolved by the app's linker namespace. The parser is unit-tested on
+   the host with real maps content
+   (`android_library_directory_comes_from_the_maps_file`), including the
+   `base.apk!` shape.
+   **Measured on the API 35 emulator (run #76):** `[Kensaku OCR] ONNX Runtime
+   loaded by soname (libonnxruntime.so)` — the soname fallback is the path that
+   runs on a modern Android, and `emulator-index` fails if that line never
+   appears.
 3. **Doctor** reports the new state without new code: the "OCR engine" check
    stops saying *ONNX Runtime could not be loaded* and instead names the next
    missing piece (the PP-OCR pack), which is what the Settings button downloads.
