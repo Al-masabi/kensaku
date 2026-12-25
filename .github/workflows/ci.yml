@@ -65,7 +65,7 @@ jobs:
         with:
           workspaces: src-tauri -> target
           cache-on-failure: true
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - run: bash ci/rust-fmt.sh src-tauri/Cargo.toml
       - run: bash ci/cargo-test.sh --locked --manifest-path src-tauri/Cargo.toml --all-targets
       - run: bash ci/cargo-test.sh clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
@@ -93,7 +93,7 @@ jobs:
         with:
           workspaces: cli -> target
           cache-on-failure: true
-      - run: cargo fmt --manifest-path cli/Cargo.toml --all -- --check
+      - run: bash ci/rust-fmt.sh cli/Cargo.toml
       - run: cargo test --locked --manifest-path cli/Cargo.toml
       - run: cargo clippy --locked --manifest-path cli/Cargo.toml --all-targets -- -D warnings
 
