@@ -853,7 +853,12 @@ fn check_ocr_runtime() -> DoctorCheck {
             ),
         ),
         (false, Some(reason)) => warn(ID, LABEL, reason, None),
-        (false, None) => warn(ID, LABEL, "ONNX Runtime could not be loaded".to_string(), None),
+        (false, None) => warn(
+            ID,
+            LABEL,
+            "ONNX Runtime could not be loaded".to_string(),
+            None,
+        ),
     }
 }
 

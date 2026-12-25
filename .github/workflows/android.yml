@@ -118,13 +118,24 @@ jobs:
           VERSION="$(sed -n 's/.*onnxruntime-android:\([0-9.]*\)".*/\1/p' ci/android/overlay/app/build.gradle.kts | head -n 1)"
           test -n "$VERSION"
           URL="https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$VERSION/onnxruntime-android-$VERSION.aar"
-          CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 5 -I "$URL" || true)"
-          echo "onnxruntime-android $VERSION: HTTP $CODE"
-          if [ "$CODE" != "200" ]; then
-            echo "::error title=ONNX Runtime artifact missing::Maven Central answered $CODE for $URL. Pin an existing onnxruntime-android version in ci/android/overlay/app/build.gradle.kts (ANDROID_PLAN.md §5 phase 4)."
+          # Maven Central answers 429 to CI runners regularly (the Gradle builds
+          # retry for the same reason), so only a 404 is fatal here.
+          for pause in 0 20 60 120 180; do
+            [ "$pause" -gt 0 ] && sleep "$pause"
+            CODE="$(curl -sSL -o /dev/null -w '%{http_code}' -I "$URL" || true)"
+            echo "onnxruntime-android $VERSION: HTTP $CODE"
+            [ "$CODE" = "200" ] && break
+            [ "$CODE" = "404" ] && break
+          done
+          if [ "$CODE" = "404" ]; then
+            echo "::error title=ONNX Runtime artifact missing::Maven Central answered 404 for $URL. Pin an existing onnxruntime-android version in ci/android/overlay/app/build.gradle.kts (ANDROID_PLAN.md §5 phase 4)."
             exit 1
           fi
-          echo "::notice::ONNX Runtime Android $VERSION is available on Maven Central"
+          if [ "$CODE" = "200" ]; then
+            echo "::notice::ONNX Runtime Android $VERSION is available on Maven Central"
+          else
+            echo "::warning::Maven Central answered $CODE for the ONNX Runtime AAR; leaving resolution to Gradle."
+          fi
 
       - name: Prepare Android project
         run: node tools/android-prepare.mjs

@@ -128,7 +128,10 @@ fn native_lib_dir_from_maps(maps: &str) -> Option<PathBuf> {
         }
         let dir = Path::new(path).parent()?;
         let abi = dir.file_name()?.to_str()?;
-        if !matches!(abi, "arm64" | "arm64-v8a" | "armeabi-v7a" | "x86" | "x86_64") {
+        if !matches!(
+            abi,
+            "arm64" | "arm64-v8a" | "armeabi-v7a" | "x86" | "x86_64"
+        ) {
             return None;
         }
         Some(dir.to_path_buf())
