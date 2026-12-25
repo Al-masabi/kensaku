@@ -713,6 +713,14 @@ pub fn run() {
         ])
         .setup(move |app| {
             crashlog::boot_mark("framework started");
+            // Android ships libonnxruntime.so inside the APK, so whether it
+            // loads is a packaging fact worth having in logcat. Probing on a
+            // thread keeps the measured startup unchanged (ANDROID_PLAN.md §5
+            // phase 4).
+            #[cfg(target_os = "android")]
+            {
+                std::thread::spawn(crate::ocr::log_runtime_probe);
+            }
             // Watch for a second launch (`--toggle`, or a plain Start-menu
             // click that must reopen the hidden window). It drops a request
             // file; a plain launch shows, `--toggle` toggles. Cheap: one small

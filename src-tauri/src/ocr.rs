@@ -292,6 +292,24 @@ pub fn runtime_path() -> Option<String> {
     }
 }
 
+/// Logs the runtime probe once, for device reports (Android only).
+///
+/// The library ships inside the APK, so "not found" there is a packaging bug,
+/// not a user setting. Naming the path that worked — or the loader error — in
+/// logcat is what makes a phone report diagnosable without a rebuild, and it
+/// is what `ci/android/emulator-index.sh` asserts on the emulator
+/// (ANDROID_PLAN.md §5 phase 4).
+#[cfg(target_os = "android")]
+pub fn log_runtime_probe() {
+    match runtime_path() {
+        Some(path) => eprintln!("[Kensaku OCR] ONNX Runtime loaded from {path}"),
+        None => {
+            let reason = runtime_error().unwrap_or_else(|| "unknown reason".to_string());
+            eprintln!("[Kensaku OCR] ONNX Runtime unavailable: {reason}");
+        }
+    }
+}
+
 /// True when the dynamic ONNX Runtime library can be loaded. Probed once per
 /// process: installing the library later requires a restart.
 pub fn runtime_loadable() -> bool {

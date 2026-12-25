@@ -70,6 +70,13 @@ launch
 wait_log 'boot: home shown' 60 || fail "blank screen: the web UI never became ready"
 wait_log 'boot: background scan finished' 120 || fail "the first scan did not finish"
 
+# Phase 4: the OCR runtime is packaged in the APK and the Rust core finds it
+# (ANDROID_PLAN.md §5). The probe logs the path it loaded, or why it could not.
+STEP="OCR runtime inside the APK"
+wait_log '\[Kensaku OCR\] ONNX Runtime loaded' 60 ||
+  fail "the ONNX Runtime packaged in the APK did not load: $(since | grep 'Kensaku OCR' | head -n 1)"
+report notice "OCR runtime" "$(since | grep -m1 'Kensaku OCR' | cut -c1-220)"
+
 STEP="release install-over preserves app data"
 printf 'upgrade-marker-keeps-data\n' > "$TMP/upgrade-marker.txt"
 put_data "$TMP/upgrade-marker.txt" upgrade-marker.txt || fail "cannot seed the upgrade marker"
