@@ -153,62 +153,6 @@ pub fn authenticate(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_bad_token() {
-        let err = authenticate("good", Some("bad"), Some(PROTOCOL_VERSION)).unwrap_err();
-        assert_eq!(err.0, -32001);
-    }
-
-    #[test]
-    fn rejects_version_mismatch() {
-        let err = authenticate("good", Some("good"), Some(999)).unwrap_err();
-        assert_eq!(err.0, -32002);
-    }
-
-    #[test]
-    fn accepts_matching_handshake() {
-        assert!(authenticate("good", Some("good"), Some(PROTOCOL_VERSION)).is_ok());
-    }
-
-    #[test]
-    fn socket_candidates_prefer_runtime_and_fall_back_to_config_dir() {
-        let runtime = PathBuf::from("/run/user/1000");
-        let config = PathBuf::from("/home/u/.config/kensaku");
-        assert_eq!(
-            socket_candidates(Some(&runtime), &config),
-            vec![runtime.join("kensaku.sock"), config.join("kensaku.sock")]
-        );
-        assert_eq!(
-            socket_candidates(None, &config),
-            vec![config.join("kensaku.sock")]
-        );
-        // When both resolve to the same directory the path is tried once.
-        assert_eq!(
-            socket_candidates(Some(&config), &config),
-            vec![config.join("kensaku.sock")]
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn macos_does_not_spawn_a_helper_daemon() {
-        assert!(!daemon_spawn_allowed_on("macos"));
-        assert!(daemon_spawn_allowed_on("linux"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn no_daemon_env_is_honoured_and_empty_means_unset() {
-        assert!(!no_daemon_requested(None));
-        assert!(!no_daemon_requested(Some(std::ffi::OsStr::new(""))));
-        assert!(no_daemon_requested(Some(std::ffi::OsStr::new("1"))));
-    }
-}
-
 /// Whether the GUI may spawn its own helper daemon for `os`.
 ///
 /// macOS keeps indexing in the app process: the GUI received the TCC folder
@@ -469,4 +413,60 @@ fn daemon_binary_path() -> Option<std::path::PathBuf> {
     candidates.push(std::path::PathBuf::from("src-tauri/target/release").join(name));
     candidates.push(std::path::PathBuf::from("cli/target/debug").join(name));
     candidates.into_iter().find(|path| path.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_bad_token() {
+        let err = authenticate("good", Some("bad"), Some(PROTOCOL_VERSION)).unwrap_err();
+        assert_eq!(err.0, -32001);
+    }
+
+    #[test]
+    fn rejects_version_mismatch() {
+        let err = authenticate("good", Some("good"), Some(999)).unwrap_err();
+        assert_eq!(err.0, -32002);
+    }
+
+    #[test]
+    fn accepts_matching_handshake() {
+        assert!(authenticate("good", Some("good"), Some(PROTOCOL_VERSION)).is_ok());
+    }
+
+    #[test]
+    fn socket_candidates_prefer_runtime_and_fall_back_to_config_dir() {
+        let runtime = PathBuf::from("/run/user/1000");
+        let config = PathBuf::from("/home/u/.config/kensaku");
+        assert_eq!(
+            socket_candidates(Some(&runtime), &config),
+            vec![runtime.join("kensaku.sock"), config.join("kensaku.sock")]
+        );
+        assert_eq!(
+            socket_candidates(None, &config),
+            vec![config.join("kensaku.sock")]
+        );
+        // When both resolve to the same directory the path is tried once.
+        assert_eq!(
+            socket_candidates(Some(&config), &config),
+            vec![config.join("kensaku.sock")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn macos_does_not_spawn_a_helper_daemon() {
+        assert!(!daemon_spawn_allowed_on("macos"));
+        assert!(daemon_spawn_allowed_on("linux"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_daemon_env_is_honoured_and_empty_means_unset() {
+        assert!(!no_daemon_requested(None));
+        assert!(!no_daemon_requested(Some(std::ffi::OsStr::new(""))));
+        assert!(no_daemon_requested(Some(std::ffi::OsStr::new("1"))));
+    }
 }
