@@ -830,6 +830,33 @@ fn check_ocr() -> DoctorCheck {
     }
 }
 
+/// Whether the OCR runtime library can be loaded at all, and from where.
+///
+/// Deliberately separate from `check_ocr`: that one answers "is an engine
+/// reading images", which is *no* both when the model pack is missing and when
+/// `libonnxruntime` cannot load. This check names the runtime, so a Health
+/// report from a phone shows whether the library packaged in the APK was
+/// found (ANDROID_PLAN.md §5 phase 4).
+fn check_ocr_runtime() -> DoctorCheck {
+    const ID: &str = "ocr_runtime";
+    const LABEL: &str = "OCR runtime";
+    if !crate::ocr::accurate_compiled() {
+        return ok(ID, LABEL, "This build has no PP-OCR engine".to_string());
+    }
+    match (crate::ocr::runtime_loadable(), crate::ocr::runtime_error()) {
+        (true, _) => ok(
+            ID,
+            LABEL,
+            format!(
+                "ONNX Runtime loaded from {}",
+                crate::ocr::runtime_path().unwrap_or_else(|| "an unknown path".to_string())
+            ),
+        ),
+        (false, Some(reason)) => warn(ID, LABEL, reason, None),
+        (false, None) => warn(ID, LABEL, "ONNX Runtime could not be loaded".to_string(), None),
+    }
+}
+
 fn check_ocr_pack() -> DoctorCheck {
     const ID: &str = "ocr_pack";
     if crate::ocr::engine_name() == crate::ocr::INDRA {
@@ -1051,6 +1078,7 @@ pub fn run(state: &AppState) -> DoctorReport {
     checks.push(check_inotify_limit());
     checks.push(check_models());
     checks.push(check_ocr());
+    checks.push(check_ocr_runtime());
     checks.push(check_ocr_pack());
     checks.push(check_version());
 

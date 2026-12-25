@@ -94,6 +94,47 @@ fn runtime_file_name() -> String {
     )
 }
 
+/// The directory the APK's own native libraries live in, on Android.
+///
+/// `/proc/self/maps` lists every loaded library with its full path, so the
+/// parent of any app `.so` (`…/lib/arm64/libkensaku_lib.so`) is the directory
+/// the linker searches — `/data/app/~~…/com.gochi.kensaku-…/lib/arm64/`.
+///
+/// `None` on desktop, and on Android when the maps file cannot be read; the
+/// caller then falls back to `dlopen` by bare soname.
+fn android_lib_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+        native_lib_dir_from_maps(&maps)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// Picks the app library directory out of `/proc/self/maps` content.
+///
+/// Split out so the parsing is testable on the host: the phone and the
+/// emulator print the same shape, and the ABI directory is `arm64` rather than
+/// `arm64-v8a`.
+#[cfg(any(target_os = "android", test))]
+fn native_lib_dir_from_maps(maps: &str) -> Option<PathBuf> {
+    maps.lines().find_map(|line| {
+        let path = line.split_whitespace().last()?;
+        if !path.ends_with(".so") || !path.starts_with("/data/") {
+            return None;
+        }
+        let dir = Path::new(path).parent()?;
+        let abi = dir.file_name()?.to_str()?;
+        if !matches!(abi, "arm64" | "arm64-v8a" | "armeabi-v7a" | "x86" | "x86_64") {
+            return None;
+        }
+        Some(dir.to_path_buf())
+    })
+}
+
 /// Where an installed Kensaku keeps the ONNX Runtime it ships, in the order
 /// they are tried. Release builds bundle the library as a Tauri resource:
 ///
@@ -104,15 +145,23 @@ fn runtime_file_name() -> String {
 /// A system copy is never preferred: Windows ships an old, API-incompatible
 /// `onnxruntime.dll` in System32, and a distro package can be any version.
 fn runtime_candidates(exe: &Path, file_name: &str) -> Vec<PathBuf> {
+    // Android first: the APK's own `lib/<abi>/` directory, which the linker
+    // searches and where the `onnxruntime-android` Gradle dependency puts the
+    // library. `/proc/self/exe` is the zygote's `app_process64` there, so the
+    // desktop rule below would look in `/system/bin`.
+    let mut candidates: Vec<PathBuf> = android_lib_dir()
+        .map(|dir| dir.join(file_name))
+        .into_iter()
+        .collect();
     let Some(dir) = exe.parent() else {
-        return Vec::new();
+        return candidates;
     };
-    let mut candidates = vec![
+    candidates.extend([
         dir.join(file_name),
         dir.join("../Resources").join(file_name),
         dir.join("../lib/kensaku").join(file_name),
         dir.join("../lib").join(file_name),
-    ];
+    ]);
     // Development and test layouts:
     // target/debug/deps -> target/debug
     if let Some(parent) = dir.parent() {
@@ -139,6 +188,26 @@ fn runtime_candidates(exe: &Path, file_name: &str) -> Vec<PathBuf> {
     candidates
 }
 
+/// Loads the shared library at `path` and checks it exposes the API version
+/// this build needs.
+///
+/// `init_from` returns an error for a missing or incompatible library, but the
+/// loader can also abort the process, so the call is guarded. `ort::api()`
+/// then touches the API table, which fails on a too-old library.
+#[cfg(feature = "accurate-ocr")]
+fn try_load(path: &str) -> Result<(), String> {
+    let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ort::init_from(path).map(|_| ()).map_err(|e| e.to_string())
+    }))
+    .unwrap_or_else(|_| Err("the loader panicked".to_string()));
+    loaded.and_then(|()| {
+        std::panic::catch_unwind(|| {
+            let _ = ort::api();
+        })
+        .map_err(|_| "the library is too old for this build (needs 1.31+)".to_string())
+    })
+}
+
 /// Outcome of the one-time runtime probe: `Ok(path)` or a reason.
 #[cfg(feature = "accurate-ocr")]
 fn runtime_probe() -> &'static Result<String, String> {
@@ -161,6 +230,16 @@ fn runtime_probe() -> &'static Result<String, String> {
         let path = match path_opt {
             Some(p) => p,
             None => {
+                // Android: the APK's lib directory is part of the linker
+                // namespace, so `dlopen` resolves the bare soname even when
+                // `/proc/self/maps` gave us nothing to read.
+                #[cfg(target_os = "android")]
+                {
+                    if try_load(&file_name).is_ok() {
+                        eprintln!("[Kensaku OCR] ONNX Runtime loaded by soname ({file_name})");
+                        return Ok(file_name);
+                    }
+                }
                 let reason = format!(
                     "ONNX Runtime library ({file_name}) not found. Place it next to kensaku or set ORT_DYLIB_PATH"
                 );
@@ -168,20 +247,7 @@ fn runtime_probe() -> &'static Result<String, String> {
                 return Err(reason);
             }
         };
-        // `init_from` returns an error for a missing/incompatible library,
-        // but guard against a panic from a broken loader anyway. `ort::api()`
-        // then confirms the library exposes the API version `ort` needs.
-        let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ort::init_from(&path).map(|_| ()).map_err(|e| e.to_string())
-        }))
-        .unwrap_or_else(|_| Err("the loader panicked".to_string()));
-        let result = loaded.and_then(|()| {
-            std::panic::catch_unwind(|| {
-                let _ = ort::api();
-            })
-            .map_err(|_| "the library is too old for this build (needs 1.31+)".to_string())
-        });
-        match result {
+        match try_load(&path) {
             Ok(()) => Ok(path),
             Err(e) => {
                 let reason = if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
@@ -205,6 +271,21 @@ pub fn runtime_error() -> Option<String> {
     #[cfg(not(feature = "accurate-ocr"))]
     {
         Some("accurate-ocr feature is not compiled in".to_string())
+    }
+}
+
+/// Where the ONNX Runtime library was loaded from, when it loaded.
+///
+/// Android looks inside the APK's own `lib/<abi>/` directory, so the path is
+/// what tells a support report whether the packaged library was found.
+pub fn runtime_path() -> Option<String> {
+    #[cfg(feature = "accurate-ocr")]
+    {
+        runtime_probe().as_ref().ok().cloned()
+    }
+    #[cfg(not(feature = "accurate-ocr"))]
+    {
+        None
     }
 }
 
@@ -647,6 +728,28 @@ mod tests {
         assert!(rec_path().ends_with("rec.onnx"));
         assert!(dict_path().ends_with("dict.txt"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn android_library_directory_comes_from_the_maps_file() {
+        // Real shape from an Android emulator: the ABI directory is `x86_64`,
+        // and the zygote's app_process entries are not under an app lib dir.
+        let app = "/data/app/~~AbC==/com.gochi.kensaku-XyZ==/lib/x86_64";
+        let maps = [
+            "7f00-7f10 r--p 00000000 fd:01 1 /system/bin/app_process64".to_string(),
+            format!("7f20-7f30 r-xp 00000000 fd:01 2 {app}/libkensaku_lib.so"),
+            format!("7f40-7f50 r--p 00000000 fd:01 3 {app}/libonnxruntime.so"),
+        ]
+        .join("\n");
+        assert_eq!(native_lib_dir_from_maps(&maps), Some(PathBuf::from(app)));
+
+        // A desktop process: no library under /data, so no directory.
+        let desktop = [
+            "55d0-55e0 r-xp 00000000 08:01 4 /usr/bin/kensaku",
+            "7f00-7f10 r--p 00000000 08:01 5 /usr/lib/x86_64-linux-gnu/libonnxruntime.so",
+        ]
+        .join("\n");
+        assert_eq!(native_lib_dir_from_maps(&desktop), None);
     }
 
     #[cfg(feature = "accurate-ocr")]

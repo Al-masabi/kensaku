@@ -46,6 +46,29 @@ function copyTree(from, to) {
   }
 }
 
+/// First file named `tail` under `dir`, breadth-first, depth-limited.
+function findFile(dir, tail) {
+  const queue = [{ dir, depth: 0 }];
+  while (queue.length) {
+    const { dir: current, depth } = queue.shift();
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < 12) queue.push({ dir: path, depth: depth + 1 });
+      } else if (path.endsWith(tail)) {
+        return path;
+      }
+    }
+  }
+  return null;
+}
+
 if (!existsSync(join(genAndroid, "app"))) {
   console.log("[android-prepare] generating src-tauri/gen/android via tauri android init");
   const init = spawnSync(
@@ -180,6 +203,35 @@ for (const variant of ["values", "values-night"]) {
   }
   writeFileSync(themesPath, patched);
   console.log(`[android-prepare] set the launch background in ${variant}/themes.xml`);
+}
+
+// ONNX Runtime's Android build links the shared C++ runtime
+// (`-DANDROID_STL=c++_shared`, ANDROID_PLAN.md §5 phase 4), while its AAR
+// carries only libonnxruntime.so. Copy the NDK's libc++_shared.so into
+// jniLibs for the two ABIs this project builds, so the loader finds it; the
+// Gradle `pickFirsts` rule makes it harmless when a future AAR ships its own.
+{
+  const ndkRoot = process.env.ANDROID_NDK_HOME
+    ? process.env.ANDROID_NDK_HOME
+    : process.env.ANDROID_HOME
+      ? join(process.env.ANDROID_HOME, "ndk")
+      : null;
+  const triples = { "arm64-v8a": "aarch64-linux-android", "x86_64": "x86_64-linux-android" };
+  let staged = 0;
+  for (const [abi, triple] of Object.entries(triples)) {
+    const source = ndkRoot
+      ? findFile(ndkRoot, join("sysroot", "usr", "lib", triple, "libc++_shared.so"))
+      : null;
+    if (!source) {
+      console.log(`[android-prepare] libc++_shared.so for ${abi} not found under the NDK`);
+      continue;
+    }
+    const target = join(genAndroid, "app", "src", "main", "jniLibs", abi);
+    mkdirSync(target, { recursive: true });
+    cpSync(source, join(target, "libc++_shared.so"));
+    staged += 1;
+  }
+  if (staged) console.log(`[android-prepare] staged libc++_shared.so for ${staged} ABI(s)`);
 }
 
 // Signing identity (ANDROID_PLAN.md §4). CI passes the keystore in

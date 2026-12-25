@@ -403,6 +403,55 @@ Not done:
   in most runs, with WebView 124), although the page and the engine's own
   accessibility tree have the card. Whether TalkBack is affected is unknown.
 
+### Phase 4 progress (started 2026-12-22)
+
+Goal of the phase: PP-OCR running on the device, not only on desktop. The Rust
+core already contains the whole pipeline (detector, recognizer, dictionary,
+scanned-PDF OCR); what was missing on Android was the **runtime library**.
+
+Done:
+
+1. **`libonnxruntime.so` in the APK** — `onnxruntime-android:1.31.0` is a Gradle
+   dependency of the overlay app, so AGP packs `lib/<abi>/libonnxruntime.so`
+   for every ABI the build produces (arm64 for the phone, x86_64 for the
+   emulator). Version 1.31 matches what the desktop bundles ship and what the
+   `ort` crate (2.0.0-rc.15) requires; `runtime_probe` already rejected older
+   libraries ("needs 1.31+"). `android.yml` fails in seconds if the pinned
+   artifact disappears from Maven Central, and after the arm64 release build it
+   lists the `.so` inside the APK, rejects a file under 3 MB, and requires
+   `lib/arm64-v8a/libc++_shared.so` beside it (ONNX Runtime links the shared C++
+   runtime; `tools/android-prepare.mjs` stages the NDK's copy and Gradle
+   `pickFirsts` keeps that idempotent).
+2. **Finding the library at runtime** (`src-tauri/src/ocr.rs`) — on Android
+   `/proc/self/exe` is the zygote's `app_process64`, so the desktop rule ("next
+   to the executable") looks in `/system/bin`. `android_lib_dir()` reads
+   `/proc/self/maps` and takes the parent of any app `.so` under
+   `/data/…/lib/<abi>/`, and when that yields nothing the probe falls back to
+   `dlopen("libonnxruntime.so")` by bare soname, which the app's linker
+   namespace resolves. The parser is unit-tested on the host with real maps
+   content (`android_library_directory_comes_from_the_maps_file`).
+3. **Doctor** reports the new state without new code: the "OCR engine" check
+   stops saying *ONNX Runtime could not be loaded* and instead names the next
+   missing piece (the PP-OCR pack), which is what the Settings button downloads.
+
+Not done / not verified:
+
+- **Nothing has run the engine on a phone yet.** The APK contains the runtime
+  and the emulator can load it, but OCR quality, memory and speed on a real
+  SoC are unmeasured — listed as untested in every report until a device run
+  happens.
+- **The pack download 10–20 MB over the phone's connection is untested**; the
+  downloader uses the same TLS path as the model packs (webpki-roots on
+  Android), which round 2 of phone testing exercised for the models only.
+- **Arabic recognition quality is still decided by the bake-off** (§5,
+  pre-Phase-4 engine bake-off): PP-OCRv5 Arabic loses line tails and inline
+  Latin on clean renders (CER 0.40–0.52), so the Arabic pack is not wired into
+  the UI as "works" until the numbers pick an engine.
+- Indra OCR pack: the same runtime path, but its pack is large and its quality
+  on Arabic is unmeasured; not wired to a default.
+- Thumbnails for scanned pages still come from the existing preview path; no
+  change was needed for this phase.
+
 ## 4. Build and CI (a phase is done only when this passes)
 
 New workflow `.github/workflows/android.yml`:
@@ -500,7 +549,7 @@ sideload identity.
 | **1b. Arabic OCR spike (early — per approval #6)** | CI job: download `arabic_PP-OCRv5_mobile_rec` (+v3) ONNX and run them on rendered Arabic sample images with known ground truth — clean renders and degraded scans; measure CER **and** right-to-left correctness (character logical order after the Paddle arabic-dict reversal, line visual→logical bidi order, Arabic-Indic digits ٠–٩, Latin embedded in Arabic lines) | Measurements recorded (runs 50933538493, 50934618027) but **engine decision UNDECIDED** (verdict rejected 2026-12-22 — see §5 1b). The gate now lives in the **pre-Phase-4 bake-off**: root-cause the clean-line cutoff + Tesseract (ara+eng) comparison on the same fixtures + real-looking screenshots, engine chosen **by the numbers** |
 | **2. Core on mobile** | Data dir via app paths, config, single-Activity window, storage permission flow in setup, desktop-only crates gated (`tray-icon`, `global-shortcut`, `auto-launch`, `interprocess`, `open`, updater) | App launches on emulator; setup flow reachable; workflows green; desktop green. **As-built (2026-12-22):** `ci/android/overlay/…/mob/StoragePlugin.kt` + `src-tauri/src/mob.rs` (`kensaku-mob` plugin) expose `storage_status` / `request_storage` (All Files Access screen on API ≥ 30, app-settings on ≤ 29) and `pick_folder_native` (Kotlin picker → **real filesystem path**, `content://` never reaches the walker); manifest permissions patched by `tools/android-prepare.mjs` (MANAGE_EXTERNAL_STORAGE + legacy flag, idempotent). Data dir on Android = the app's internal storage, `/data/data/com.gochi.kensaku/files/kensaku`; an existing `Android/data/com.gochi.kensaku/files/kensaku` from an older build stays in use where file locks work there, otherwise its config is copied over and the index is rebuilt (`KENSAKU_DATA_DIR` + portable marker still win; shown in Doctor). `StorageScope` banner in SetupModal step 0 + Settings ▸ Indexing. The three phone notes (safe-area insets, desktop chrome hidden, folder picker) implemented. **Permission flow + picker = untested on device**. **Phone-test round 2 (2026-12-22):** (a) TLS downloads fixed — ureq `native-certs` builds an empty root store on Android (rustls-native-certs has no Android CA store); Android now verifies with webpki-roots while desktop keeps the OS store (`Cargo.toml` target-conditional feature; applies to all downloads, SHA-256 checks kept). hf-mirror.com is only a **fallback mirror** after huggingface.co (for regions where HF is blocked); the surfaced error named the mirror because it was the last attempt. (b) A failed OCR download no longer blocks setup — explicit "Skip OCR". (c) Tesseract hidden on Android (no native binary). (d) `FolderPickerActivity` (File-based) is the primary picker — storage root + Download selectable, SAF kept as fallback when storage is unreadable. |
 | **3. Indexing + extraction** | Walker/arena/SQLite/Tantivy up on Android; all pure-Rust extractors (PDF, Office, EPUB/ODT/ODF, RTF, email, parquet, delimited, markdown, text/code); incremental + watcher + WorkManager/foreground service; battery pacing via BatteryManager; crawl modes | Workflows green; **tests** (Rust unit + fixture extraction on host) pass; on-device indexing *documented as untested* unless a device run happens |
-| **4. OCR on-device** | `libonnxruntime.so` arm64 in `jniLibs`, `ort` load path, PP-OCRv6 packs, Indra pack, scanned-PDF OCR, thumbnails; Arabic rec pack per the 1b verdict (or Tesseract4Android contingency); graceful degradation when runtime missing | Workflows green (APK contains the .so); OCR engine self-checks in `Doctor`; device behavior listed as untested pending hardware |
+| **4. OCR on-device** | `libonnxruntime.so` arm64 in `jniLibs`, `ort` load path, PP-OCRv6 packs, Indra pack, scanned-PDF OCR, thumbnails; Arabic rec pack per the 1b verdict (or Tesseract4Android contingency); graceful degradation when runtime missing | Workflows green (APK contains the .so); OCR engine self-checks in `Doctor`; device behavior listed as untested pending hardware. **As-built (2026-12-22):** the runtime ships as the `onnxruntime-android:1.31.0` Gradle dependency, `ocr.rs` finds it through `/proc/self/maps` with a `dlopen`-by-soname fallback (unit-tested parser), `android.yml` verifies the artifact before the long build and the `.so` inside the APK after it. Packs, device quality and the Arabic model choice remain open — see "Phase 4 progress" |
 | **5. Touch-first UI** | Phone layouts, bottom sheets, touch targets, list/grid, previews, details, home, chips/facets with touch include/exclude, themes, safe areas, back gestures, keyboard parity | `bun run test` (vitest) green incl. new RTL-safe component tests; workflows green |
 | **6. Tile + widget + shortcuts** | Kotlin: two TileServices (Open Kensaku / Pause-Resume indexing), search-bar-shaped button widget (opens app keyboard-focused), static/dynamic shortcuts; replaces tray/hotkey in the settings UI | Workflows green (manifest merges); components smoke-tested via Android lint/unit where possible |
 | **7. Agents** | Local HTTP/MCP server toggle (127.0.0.1, token, off by default), settings panel; CLI/stdio sections hidden on Android | Workflows green; HTTP surface covered by Rust tests (existing `agent` tests run on host) |

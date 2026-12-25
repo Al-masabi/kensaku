@@ -63,6 +63,14 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    packaging {
+        jniLibs {
+            // tools/android-prepare.mjs stages the NDK's libc++_shared.so (ONNX
+            // Runtime links the shared C++ runtime); picking the first copy
+            // keeps the build working if an AAR starts shipping its own.
+            pickFirsts += "**/libc++_shared.so"
+        }
+    }
     signingConfigs {
         getByName("debug") {
             // One fixed signing identity for every CI build, so each APK
@@ -111,6 +119,12 @@ rust {
 }
 
 dependencies {
+    // ONNX Runtime for on-device OCR (ANDROID_PLAN.md §5 phase 4). The AAR
+    // ships libonnxruntime.so per ABI, so the APK carries a runtime that
+    // matches the `ort` crate the Rust core links against (1.31, the same
+    // version the desktop bundles ship). src-tauri/src/ocr.rs finds it through
+    // /proc/self/maps and falls back to dlopen by soname.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

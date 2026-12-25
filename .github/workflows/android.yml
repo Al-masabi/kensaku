@@ -110,6 +110,22 @@ jobs:
       # Generates src-tauri/gen/android from the CLI template (ignored by git)
       # and applies the committed customization layer (ci/android): the fixed
       # debug signing config and, in later phases, Kotlin tiles/widget code.
+      # Fails in seconds, not after the Rust build, if the pinned ONNX Runtime
+      # Android artifact is gone from Maven Central (ANDROID_PLAN.md §5 phase 4).
+      - name: Verify the ONNX Runtime Android artifact exists
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*onnxruntime-android:\([0-9.]*\)".*/\1/p' ci/android/overlay/app/build.gradle.kts | head -n 1)"
+          test -n "$VERSION"
+          URL="https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$VERSION/onnxruntime-android-$VERSION.aar"
+          CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 5 -I "$URL" || true)"
+          echo "onnxruntime-android $VERSION: HTTP $CODE"
+          if [ "$CODE" != "200" ]; then
+            echo "::error title=ONNX Runtime artifact missing::Maven Central answered $CODE for $URL. Pin an existing onnxruntime-android version in ci/android/overlay/app/build.gradle.kts (ANDROID_PLAN.md §5 phase 4)."
+            exit 1
+          fi
+          echo "::notice::ONNX Runtime Android $VERSION is available on Maven Central"
+
       - name: Prepare Android project
         run: node tools/android-prepare.mjs
 
@@ -151,6 +167,35 @@ jobs:
           name: android-apk-release-arm64
           path: src-tauri/gen/android/app/build/outputs/apk/**/release/*.apk
           if-no-files-found: error
+
+      # Phase 4 evidence that cannot be faked by a warning: the OCR runtime is
+      # inside the APK we hand to the phone, for the ABI the phone uses.
+      - name: Check the APK ships the OCR runtime
+        run: |
+          set -euo pipefail
+          RELEASE_APK="$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' | head -n 1)"
+          test -n "$RELEASE_APK"
+          LISTING="$(unzip -l "$RELEASE_APK")"
+          printf '%s\n' "$LISTING" | grep -E 'lib/.*/libonnxruntime\.so' | tee /dev/stderr
+          SIZE="$(printf '%s\n' "$LISTING" | awk '/lib\/arm64-v8a\/libonnxruntime\.so/ {print $1}' | head -n 1)"
+          test -n "$SIZE"
+          if [ "$SIZE" -lt 3000000 ]; then
+            echo "::error title=OCR runtime too small::libonnxruntime.so is $SIZE bytes in $RELEASE_APK; a real ONNX Runtime build is several megabytes."
+            exit 1
+          fi
+          # ONNX Runtime links the shared C++ runtime; tools/android-prepare.mjs
+          # stages the NDK's libc++_shared.so beside it.
+          CXX_ARM64="$(printf '%s\n' "$LISTING" | awk '/lib\/arm64-v8a\/libc\+\+_shared\.so/ {print $1}' | head -n 1)"
+          if [ -z "$CXX_ARM64" ]; then
+            echo "::error title=libc++_shared.so missing::ONNX Runtime on Android links the shared C++ runtime, and the APK carries no lib/arm64-v8a/libc++_shared.so, so loading it would fail. Check the NDK staging step in tools/android-prepare.mjs."
+            exit 1
+          fi
+          {
+            echo '## OCR runtime in the APK'
+            echo "- lib/arm64-v8a/libonnxruntime.so: $SIZE bytes"
+            echo "- lib/arm64-v8a/libc++_shared.so: $CXX_ARM64 bytes"
+            echo "- lib/x86_64/libonnxruntime.so: $(printf '%s\n' "$LISTING" | awk '/lib\/x86_64\/libonnxruntime\.so/ {print $1}' | head -n 1) bytes"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Compare APK signing certificates
         run: |
