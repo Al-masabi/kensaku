@@ -5,10 +5,13 @@
 // committed customization layer is applied on top:
 //
 //   ci/android/overlay/**        -> src-tauri/gen/android/**   (recursive copy)
+//   ANDROID_KEYSTORE_BASE64      -> src-tauri/gen/android/keystore/upload.keystore
 //   ci/android/debug.keystore    -> src-tauri/gen/android/keystore/debug.keystore
 //
-// The overlay currently carries the fixed debug signing config; later Android
-// phases add Kotlin (Quick Settings tiles, widget) and manifest entries here.
+// The overlay carries the fixed signing config; the keystore itself comes from
+// GitHub Secrets in CI and from the committed file otherwise (same
+// certificate, so updates install over the old APK). Later Android phases add
+// Kotlin (Quick Settings tiles, widget) and manifest entries here.
 // Idempotent: skips `tauri android init` when gen/android already exists.
 
 import { spawnSync } from "node:child_process";
@@ -18,6 +21,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -178,6 +182,33 @@ for (const variant of ["values", "values-night"]) {
   console.log(`[android-prepare] set the launch background in ${variant}/themes.xml`);
 }
 
+// Signing identity (ANDROID_PLAN.md §4). CI passes the keystore in
+// ANDROID_KEYSTORE_BASE64 (GitHub Secrets) so the key is not read from the
+// repository; the Gradle signing config picks the decoded file up through
+// keystore/upload.keystore. Without the secret the committed
+// ci/android/debug.keystore is used — the same certificate — so a build still
+// runs locally and every APK keeps installing over the previous one.
 mkdirSync(join(genAndroid, "keystore"), { recursive: true });
-cpSync(keystore, join(genAndroid, "keystore", "debug.keystore"));
-console.log("[android-prepare] installed fixed debug keystore");
+const uploadKeystore = join(genAndroid, "keystore", "upload.keystore");
+const keystoreBase64 = (process.env.ANDROID_KEYSTORE_BASE64 ?? "").replace(/\s+/g, "");
+if (keystoreBase64) {
+  const bytes = Buffer.from(keystoreBase64, "base64");
+  if (bytes.length < 100) {
+    console.error("[android-prepare] ANDROID_KEYSTORE_BASE64 does not decode to a keystore");
+    process.exit(1);
+  }
+  writeFileSync(uploadKeystore, bytes, { mode: 0o600 });
+  for (const name of ["ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"]) {
+    if (!process.env[name]) {
+      console.error(`[android-prepare] ANDROID_KEYSTORE_BASE64 is set but ${name} is empty`);
+      process.exit(1);
+    }
+  }
+  console.log("[android-prepare] using the signing keystore from ANDROID_KEYSTORE_BASE64");
+} else {
+  if (existsSync(uploadKeystore)) rmSync(uploadKeystore, { force: true });
+  cpSync(keystore, join(genAndroid, "keystore", "debug.keystore"));
+  console.log(
+    "[android-prepare] ANDROID_KEYSTORE_BASE64 not set: using the committed debug keystore (same certificate)",
+  );
+}

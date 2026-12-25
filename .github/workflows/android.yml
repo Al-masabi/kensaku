@@ -2,14 +2,26 @@ name: Android
 
 # Builds the sideload debug APK (arm64-v8a) and uploads it as an artifact.
 # Part of the Android port (ANDROID_PLAN.md): a phase is done only when this
-# workflow passes on the session branch. Signed with the fixed committed debug
-# keystore (gen/android/keystore/debug.keystore), so every APK installs over
-# the previous one without losing app data.
+# workflow passes on the session branch.
+#
+# Signing (ANDROID_PLAN.md §4): one fixed identity, so every APK installs over
+# the previous one without losing app data. The keystore bytes come from the
+# repository secret ANDROID_KEYSTORE_BASE64 (with ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) and are decoded by
+# tools/android-prepare.mjs into the ignored gen/android/keystore. Until the
+# secret is added, the committed ci/android/debug.keystore is used, which
+# carries the same certificate, so the identity never changes. The
+# "Compare APK signing certificates" step fails the build if the resulting
+# certificate differs from ci/android/expected-signing-cert.txt — such an APK
+# would have to be uninstalled first, losing the index.
 
 on:
   push:
     branches: [master, 'arena/**']
   pull_request:
+  # Manual run from the phone after adding the signing secrets, so the secret
+  # is proven before the next normal build (ANDROID_PLAN.md §4).
+  workflow_dispatch:
 
 # The default token is write-all; this job only needs read.
 permissions:
@@ -26,6 +38,15 @@ jobs:
     # The first build compiles the whole Rust dependency tree for
     # aarch64-linux-android; cached builds are much faster.
     timeout-minutes: 90
+    env:
+      # The signing keystore and its passwords (ANDROID_PLAN.md §4). Empty
+      # when the secret has not been added yet; the build then uses the
+      # committed keystore, which carries the same certificate.
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEYSTORE_TYPE: ${{ secrets.ANDROID_KEYSTORE_TYPE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -92,6 +113,14 @@ jobs:
       - name: Prepare Android project
         run: node tools/android-prepare.mjs
 
+      - name: Report the signing identity source
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "::notice::Signing keystore: GitHub Secrets (ANDROID_KEYSTORE_BASE64)."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; signing with the committed ci/android/debug.keystore (same certificate). Add the secret to stop reading the key from the repository."
+          fi
+
       - name: Cache Cargo target directory
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -134,14 +163,25 @@ jobs:
           test -x "$APKSIGNER"
           DEBUG_CERT="$("$APKSIGNER" verify --print-certs "$DEBUG_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
           RELEASE_CERT="$("$APKSIGNER" verify --print-certs "$RELEASE_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
-          echo "Debug SHA-256:   $DEBUG_CERT"
-          echo "Release SHA-256: $RELEASE_CERT"
+          norm() { printf '%s' "$1" | tr -d ': ' | tr 'A-F' 'a-f'; }
+          EXPECTED="$(norm "$(grep -Eo '[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}' ci/android/expected-signing-cert.txt | head -n 1)")"
+          test -n "$EXPECTED"
+          echo "Debug SHA-256:    $DEBUG_CERT"
+          echo "Release SHA-256:  $RELEASE_CERT"
+          echo "Expected SHA-256: $EXPECTED"
           {
             echo '## APK signing certificate check'
             echo "- Debug arm64 SHA-256: \`$DEBUG_CERT\`"
             echo "- Release arm64 SHA-256: \`$RELEASE_CERT\`"
+            echo "- Expected (ci/android/expected-signing-cert.txt): \`$EXPECTED\`"
+            echo "- Key source: $([ -n "${ANDROID_KEYSTORE_BASE64}" ] && echo 'GitHub Secrets' || echo 'committed keystore (fallback)')"
           } >> "$GITHUB_STEP_SUMMARY"
-          test -n "$DEBUG_CERT" && test "$DEBUG_CERT" = "$RELEASE_CERT"
+          test -n "$DEBUG_CERT" && test -n "$RELEASE_CERT"
+          test "$(norm "$DEBUG_CERT")" = "$(norm "$RELEASE_CERT")"
+          if [ "$(norm "$RELEASE_CERT")" != "$EXPECTED" ]; then
+            echo "::error title=Signing identity changed::The APK is signed with a different key than the installed one ($EXPECTED). Installing it over the current app would fail, so the phone would have to uninstall first and lose the index. Put the existing keystore back into ANDROID_KEYSTORE_BASE64, or bump the expected fingerprint on purpose (ANDROID_PLAN.md §4 'changing the key')."
+            exit 1
+          fi
 
       # The emulator runs an x86_64 system image (an arm64 APK cannot install
       # on it), so build the same debug sources for x86_64 and upload them

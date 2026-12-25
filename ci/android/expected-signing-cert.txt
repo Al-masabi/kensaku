@@ -1,0 +1,5 @@
+# SHA-256 of the one signing certificate every Kensaku Android APK uses.
+# Checked by .github/workflows/android.yml after the APKs are built: an APK
+# with another certificate cannot install over the current app, so the phone
+# would have to uninstall it and lose the index (ANDROID_PLAN.md §4).
+C6:7F:2D:87:CA:1D:5E:64:B4:99:D9:6B:99:6E:76:BD:03:09:88:76:C9:F7:AE:CF:03:96:4F:CC:EF:05:1A:2C

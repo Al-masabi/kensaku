@@ -391,7 +391,11 @@ Done:
 Not done:
 
 - Android battery pacing is not yet complete: generic sysfs/load probes are now enabled for Android in `util/power.rs`, but they are not BatteryManager-backed and have not been verified on device. Implement BatteryManager integration (#44, #45).
-- A signed optimized arm64 release APK build has been added alongside debug, using the fixed debug signing identity for install-over continuity; CI/device verification is pending.
+- Optimized arm64 release APK: built in CI, signed by the same fixed identity
+  as debug; `android.yml` verifies both certificates against
+  `ci/android/expected-signing-cert.txt` and `emulator-index` installs the
+  release APK over the debug one without losing data. Phone install-over is
+  confirmed by the user's own updates.
 - Arabic spelling variants (أ/ا, ة/ه, diacritics) must match exactly until
   Phase 8 (#101).
 - **TalkBack:** check on a phone that it reads the result cards. Android's
@@ -418,26 +422,75 @@ New workflow `.github/workflows/android.yml`:
 - Existing `ci.yml` (web + rust + cli + windows jobs) remains required for the
   desktop build — **desktop must stay green**.
 
-### Fixed debug keystore (install-over without losing the index)
+### Signing: one fixed identity, key supplied by GitHub Secrets
 
-All CI APKs are signed with **one fixed debug keystore** committed to the
-repository (`ci/android/debug.keystore`, PKCS12, alias `androiddebugkey`,
-password `android` — debug-grade: its purpose is signing *continuity*, not
-secrecy). `tools/android-prepare.mjs` installs it into the generated project
-and the `ci/android/overlay/app/build.gradle.kts` Gradle `debug` signing
-config points at it instead of the per-machine `~/.android/debug.keystore`
-that CI would otherwise regenerate on every run. Same `applicationId` + same
-signature ⇒ every new APK **installs over the old one and the app data (the
-index, settings, packs) survives**; only an uninstall wipes it. This is
-documented in the phase reports' phone-test steps ("ثبّت فوق النسخة السابقة —
-لا تُحذف").
+Every CI APK — debug and release, both architectures — is signed with **one
+fixed identity**, so a new APK **installs over the old one and the app data
+(the index, settings, packs) survives**; only an uninstall wipes it. Same
+`applicationId` (`com.gochi.kensaku`) + same certificate ⇒ install-over.
+
+The keystore bytes come from the repository secrets, not from the checkout:
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | base64 of the PKCS12 keystore (one line, no wrapping) |
+| `ANDROID_KEYSTORE_PASSWORD` | store password |
+| `ANDROID_KEY_ALIAS` | key alias |
+| `ANDROID_KEY_PASSWORD` | key password (defaults to the store password when empty) |
+| `ANDROID_KEYSTORE_TYPE` | optional, `pkcs12` by default |
+
+Flow: the `apk` job in `android.yml` passes the secrets as `ANDROID_*` env
+vars → `tools/android-prepare.mjs` decodes `ANDROID_KEYSTORE_BASE64` into
+`src-tauri/gen/android/keystore/upload.keystore` (inside the git-ignored
+`gen/`, mode 0600) → the Gradle signing config in
+`ci/android/overlay/app/build.gradle.kts` uses it, and the `release` build type
+reuses the same signing config.
+
+**Fallback (today):** `ci/android/debug.keystore` is still committed and is
+used when the secret is absent, so local builds and CI stay green before the
+secret is added, and **the certificate is the same either way** — switching to
+the secret changes nothing for the phone.
+
+**Guard:** `ci/android/expected-signing-cert.txt` holds the SHA-256 of that
+certificate (`C6:7F:2D:87:…:1A:2C`). After building, `android.yml` compares the
+debug and release certificates with each other **and** with that file, and
+fails with an explicit message when they differ: an APK with another
+certificate cannot install over the current app, so the phone would have to
+uninstall and lose the index.
+
+**Secrecy, stated honestly:** the keystore is already committed to a public
+repository and stays in the git history even after the file is deleted. As a
+secret it therefore buys tidiness (the key is no longer read from the
+checkout), not confidentiality. A genuinely private key means a command that
+no one else can sign with, and that requires **one uninstall** of the app on
+the phone (data lost) to switch identity — and a new value in
+`expected-signing-cert.txt`. The key's purpose is continuity, not secrecy; it
+is the Android debug key (`CN=Android Debug`, alias `androiddebugkey`,
+password `android`) and must never be used for anything but this sideload APK.
+
+**Adding the secrets from a phone** (GitHub's mobile app cannot edit secrets;
+use the browser):
+
+1. Actions ▸ **Signing secret helper** ▸ *Run workflow*, input `confirm` = `yes`.
+2. Open the finished run; its summary shows the four values in copyable code
+   blocks. (That job only turns the committed keystore into the base64 text the
+   form wants — it publishes nothing that is not already in the repository.)
+3. Repository ▸ Settings ▸ *Secrets and variables* ▸ *Actions* ▸
+   *New repository secret* → add `ANDROID_KEYSTORE_BASE64`,
+   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+4. Actions ▸ **Android** ▸ *Run workflow* → the log must say
+   *Signing keystore: GitHub Secrets* and the certificate check must pass.
+5. After that, `ci/android/debug.keystore` can be deleted from the repository in
+   a separate commit (the history keeps it, so this is tidiness only).
 
 `src-tauri/gen/android/` itself stays out of Git (the repository's `.gitignore`
 excludes it): each build regenerates it from the CLI template pinned in
-`bun.lock` and applies the committed `ci/android/overlay/` on top — the fixed
-signing config today, the tile/widget Kotlin and manifest entries in Phase 6.
+`bun.lock` and applies the committed `ci/android/overlay/` on top — the signing
+config today, the tile/widget Kotlin and manifest entries in Phase 6.
 
-Release signing is out of scope (debug APK artifact only, as requested).
+Release signing with a private, play-grade key stays out of scope (§7); the
+release APK here is the same code with optimizations, signed by the fixed
+sideload identity.
 
 ## 5. Phases (small, each ends green + commit + Arabic report)
 
@@ -573,7 +626,10 @@ the `tools/arabic-ocr-spike/` CI harness so results are reproducible:
 ## 7. Out of scope
 
 - Google Play distribution, Play policy compliance (this build targets
-  sideloading), release signing, Play billing/updates.
+  sideloading), Play billing/updates.
+- A private, play-grade release signing key: the sideload APK is signed by the
+  one fixed identity in §4, supplied by GitHub Secrets, for install-over
+  continuity only.
 - iOS.
 - Rewriting the core in Kotlin/Java (forbidden by the goal).
 - External extractor executables, Tesseract, MCP stdio, CLI binaries on-device.

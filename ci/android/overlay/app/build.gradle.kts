@@ -45,9 +45,8 @@ android {
             optimization {
                enable = true
             }
-            // Match the fixed sideload identity used by debug builds. This is
-            // intentionally a development-grade key; its purpose is upgrade
-            // continuity for the existing phone installation.
+            // Same fixed sideload identity as debug builds (see signingConfigs
+            // below): the release APK must install over the installed one.
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 *fileTree(".") {
@@ -66,15 +65,32 @@ android {
     }
     signingConfigs {
         getByName("debug") {
-            // One fixed debug keystore shared by all CI builds (committed at
-            // gen/android/keystore/debug.keystore), so every APK installs over
-            // the previous one without losing app data (the index). See
-            // ANDROID_PLAN.md §4. Debug-grade secrets (android/androiddebugkey):
-            // signing continuity, not secrecy. Falls back to the default
-            // ~/.android/debug.keystore when the file is absent.
-            val fixedKeystore = rootProject.file("keystore/debug.keystore")
-            if (fixedKeystore.exists()) {
-                storeFile = fixedKeystore
+            // One fixed signing identity for every CI build, so each APK
+            // installs over the previous one without losing app data (the
+            // index). See ANDROID_PLAN.md §4.
+            //
+            // The keystore comes from GitHub Secrets in CI: the workflow passes
+            // ANDROID_KEYSTORE_BASE64, and tools/android-prepare.mjs decodes it
+            // to gen/android/keystore/upload.keystore. Passwords and alias come
+            // from ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS /
+            // ANDROID_KEY_PASSWORD (ANDROID_KEYSTORE_TYPE, default pkcs12).
+            //
+            // Without the secret the committed gen/android/keystore/debug.keystore
+            // is used, which carries the same certificate; local builds keep
+            // working and CI stays green before the secret is added. The build
+            // then falls back to the default ~/.android/debug.keystore only when
+            // neither file exists.
+            val env = { name: String -> System.getenv(name)?.takeIf { it.isNotEmpty() } }
+            val uploadedKeystore = rootProject.file("keystore/upload.keystore")
+            val committedKeystore = rootProject.file("keystore/debug.keystore")
+            if (uploadedKeystore.exists()) {
+                storeFile = uploadedKeystore
+                storePassword = env("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = env("ANDROID_KEY_ALIAS")
+                keyPassword = env("ANDROID_KEY_PASSWORD") ?: env("ANDROID_KEYSTORE_PASSWORD")
+                storeType = env("ANDROID_KEYSTORE_TYPE") ?: "pkcs12"
+            } else if (committedKeystore.exists()) {
+                storeFile = committedKeystore
                 storePassword = "android"
                 keyAlias = "androiddebugkey"
                 keyPassword = "android"
