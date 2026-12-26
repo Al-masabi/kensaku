@@ -458,6 +458,16 @@ Done:
    APK, and `emulator-index` now ends by pushing one Arabic image and failing
    unless the bridge logs a read (Rust → Kotlin → Tesseract) and the words come
    back in a search.
+   **Verified (Android run #84, `2d36bd0`, CI #84 green):** the release APK carries
+   `lib/arm64-v8a/libtesseract.so` + `libleptonica.so` and
+   `assets/tessdata/ara.traineddata`, and the required emulator job passed with
+   the new phase — the embedded engine read
+   `tools/arabic-ocr-spike/fixtures/clean_simple.png`, and the word «كينساكو»
+   from the text it read found the image. APK size grew by ~6 MB in both builds
+   (debug arm64 71.9 → 77.5 MB, release arm64 30.0 → 36.0 MB: two native
+   libraries plus ~3.3 MB of language data). The CI job that proves it is
+   `Debug APK (arm64)` (artifact check) plus `Emulator indexing and search`
+   (the bridge and the search).
 
 Not done / not verified:
 
