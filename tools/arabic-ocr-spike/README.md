@@ -67,6 +67,21 @@ in EXIF `Orientation`, so an upright page arrives sideways. The generated file
 `ci/android/emulator-index.sh` fails unless its text is still searchable —
 i.e. unless the Android bridge applies the tag before Tesseract.
 
+Photo-shaped fixture for the same job — how much of the page the reader keeps
+after it scales the image for Tesseract:
+
+```sh
+python3 tools/arabic-ocr-spike/photo_of_page_fixture.py \
+  tools/arabic-ocr-spike/fixtures/screenshot_doc.png \
+  ci/android/fixtures/page-across-the-room.jpg
+```
+
+The page covers 45% of a 2400 × 3200 frame on a cluttered desk under uneven
+light, letters ~20 px once scaled to the 2000 px `TessOcr.kt` hands to
+Tesseract. The committed file is required to keep «ديسمبر» searchable, so an
+over-aggressive downscale fails in CI instead of on the user's photos. The same
+page at 1400 px long side reads nothing.
+
 The spike is a measurement, not a quality gate: the verdict (good enough /
 needs Tesseract fallback / needs reordering post-process) is recorded in
 `ANDROID_PLAN.md` Phase 1b.

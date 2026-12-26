@@ -40,10 +40,21 @@ object TessOcr {
   private const val MIN_BYTES = 200_000L
 
   /**
-   * Long side handed to Tesseract. A phone photo is 4000 px wide of the same
-   * page — far past what recognition uses, and a 12 MP Bitmap is 48 MB of heap.
+   * Long side handed to Tesseract.
+   *
+   * A 12 MP phone photo is 4000 px across, far past what recognition uses and
+   * 48 MB of heap. The number is measured, not guessed: three photos taken with
+   * the camera this app runs on (a booklet held in the hand, a monitor, a shelf)
+   * were read at every long side from 1400 to 3000 px with the shipped
+   * `tessdata_fast` models. 2000 px is the best of them and the fastest:
+   *
+   *   booklet  2 of 11 searchable words at 3000 px -> 9 at 2000 px, 3.0 s -> 2.1 s
+   *   page     10 of 13 at 3000 px -> 12 at 2000 px, 0.6 s -> 0.3 s
+   *   monitor  2 of 7 either way, 7.0 s -> 3.6 s
+   *
+   * Shrinking further is not free: the page photo reads nothing at 1400 px.
    */
-  private const val MAX_LONG_SIDE = 3000
+  private const val MAX_LONG_SIDE = 2000
 
   class Status(val ready: Boolean, val dataPath: String, val error: String?)
 
@@ -138,8 +149,10 @@ object TessOcr {
    * Reads one image. TessBaseAPI is not thread-safe, so callers serialise on
    * this object (the Rust indexer can ask from several threads).
    *
-   * `PSM_SINGLE_BLOCK` (6) is what the bake-off measured best on both fixtures
-   * classes the app sees: a photographed page and a screenshot.
+   * `PSM_SINGLE_BLOCK` (6) stays: at the size above `PSM_SPARSE_TEXT` (11)
+   * finds one more word on the booklet (10 of 11 against 9) but collapses on a
+   * page that fills part of the frame (6 of 13 against 12), and a photographed
+   * page is the common case. Measured, not inherited from a default.
    *
    * The image is decoded here rather than handed over as a file, because a
    * phone photo stores the pixels the way the sensor saw them and puts the

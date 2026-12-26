@@ -251,6 +251,14 @@ adb push tools/arabic-ocr-spike/fixtures/clean_simple.png /sdcard/Pictures/arabi
 # the tag, so this file is readable only if the bridge applies the rotation.
 adb push ci/android/fixtures/arabic-rotated-photo.jpg /sdcard/Pictures/ >/dev/null ||
   fail "cannot push the rotated photo fixture"
+# The shape a real capture has: the page covers part of the frame, sits on a
+# cluttered desk under uneven light, and its letters are ~20 px once the image
+# is scaled for Tesseract (tools/arabic-ocr-spike/photo_of_page_fixture.py).
+# It pins how far the reader may shrink the photo: at 1400 px the same page
+# reads nothing, so a future "make it faster" that over-downscales fails here
+# instead of on the user's photos.
+adb push ci/android/fixtures/page-across-the-room.jpg /sdcard/Pictures/ >/dev/null ||
+  fail "cannot push the page-across-the-room fixture"
 sed 's#"ocr_enabled": false#"ocr_enabled": true#; s#/storage/emulated/0/Download#/storage/emulated/0/Pictures#' \
   "$TMP/config.json" > "$TMP/config-tess.json"
 adb shell am force-stop "$PKG"
@@ -279,4 +287,14 @@ being read sideways — the bridge must apply the EXIF rotation before Tesseract
 $LOG
 $(since | grep -E 'tesseract|Kensaku OCR' | tail -n 6)"
 report notice "Rotated photo search" "$LOG"
+
+STEP="a page photographed from a step away keeps its words"
+LOG=""
+expect ديسمبر page-across-the-room.jpg 120 ||
+  fail "a page photographed from a step away is not searchable: either the
+reader shrank the image past the size its letters need (MAX_LONG_SIDE in
+TessOcr.kt) or recognition is not reading a page that fills part of the frame:
+$LOG
+$(since | grep -E 'tesseract|Kensaku OCR' | tail -n 6)"
+report notice "Photo of a page, OCR" "$LOG"
 snap "arabic ocr"

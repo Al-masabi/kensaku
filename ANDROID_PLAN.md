@@ -481,6 +481,36 @@ Done:
    release arm64 30.0 → 36.0 MB: two native libraries plus ~3.3 MB of language
    data). The jobs that prove it are `Debug APK (arm64)` (artifact check) plus
    `Emulator indexing and search` (the bridge, the rotation and the search).
+6. **The size the reader is allowed to see: 3000 px was losing the words**
+   (2026-12-22, first real photos). Three photos taken with the phone this app
+   runs on — a booklet held in the hand, a monitor showing shop software, a
+   shelf of boxes — went through the same Tesseract 5 + `tessdata_fast` models
+   the APK ships, at long sides from 1400 to 3000 px, with a word list per photo
+   taken from what a person would actually search for:
+
+   | photo | words found at 3000 px (shipped) | at 2000 px | time at 3000 → 2000 |
+   |---|---|---|---|
+   | booklet «تساهيل» (11 words to find) | 2 | **9** | 3.0 s → 2.1 s |
+   | printed page on a desk (13) | 10 | **12** | 0.6 s → 0.3 s |
+   | monitor (7) | 2 | 2 | 7.0 s → 3.6 s |
+   | shelf of boxes (7) | 0 | 0 | 1.6 s → 1.1 s |
+
+   So `MAX_LONG_SIDE` is 2000, not 3000 (`TessOcr.kt`). The page-segmentation
+   default was not the problem — the input was too large for the line detector,
+   and shrinking it to 2000 px is both more accurate here and ~2× faster.
+   Shrinking further is not free: the page photo reads nothing at 1400 px, and a
+   smaller copy of the same page reads nothing at 2000 either. That is why the
+   emulator job now pushes `ci/android/fixtures/page-across-the-room.jpg`
+   (`tools/arabic-ocr-spike/photo_of_page_fixture.py`: the printed page on a
+   cluttered desk under uneven light, letters ~20 px after scaling) and requires
+   «ديسمبر» from it — a net against over-downscaling, the obvious way to undo
+   this win. `PSM_SINGLE_BLOCK` stays: `PSM_SPARSE_TEXT` was measured on the same
+   photos and finds one more word on the booklet (10 of 11) but collapses on the
+   page (6 of 13 against 12).
+   **Honest floor:** the shelf photo yields no searchable word in any
+   configuration (packaging logos, Chinese labels, half of it upside down) and
+   the monitor yields «5250» only — a photo whose subject is not text stays
+   unsearchable, and no setting changes that.
 
 Not done / not verified:
 
@@ -491,10 +521,12 @@ Not done / not verified:
 - **The pack download 10–20 MB over the phone's connection is untested**; the
   downloader uses the same TLS path as the model packs (webpki-roots on
   Android), which round 2 of phone testing exercised for the models only.
-- **Arabic quality on real photos is unmeasured.** The embedded engine runs on
-  the emulator against one clean render; the verdict's numbers come from seven
-  synthetic fixtures. Real phone photos, rotated pages, and photographs in low
-  light are the next measurement — with the phone in hand, not in CI.
+- **Arabic quality on real photos is measured against three photos, not a
+  library.** The numbers in item 6 come from the phone's own camera, but they
+  are a sample: one booklet, one monitor, one shelf, read on a desktop replica
+  (tesseract.js 7 = Tesseract 5, same `tessdata_fast` files), not on the SoC.
+  A run over the phone's real photo folder — with the words a person would
+  search for written down first — is still the missing measurement.
 - **No script routing yet.** The engine reads one image with one engine
   (`ara+eng` on the Tesseract path), so a Latin-only screenshot goes through
   the same engine; PP-OCR stays the better choice for those and is still
