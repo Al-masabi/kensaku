@@ -162,7 +162,9 @@ const PACING_RECHECK: Duration = Duration::from_secs(30);
 /// eco mode ignore the battery for the first 30 s of every scan — the part of a
 /// scan that a phone with a few new photos spends most of its time in.
 fn pacing_cache_start() -> Instant {
-    Instant::now().checked_sub(PACING_RECHECK).unwrap_or_else(Instant::now)
+    Instant::now()
+        .checked_sub(PACING_RECHECK)
+        .unwrap_or_else(Instant::now)
 }
 
 fn fnv_hash(data: &str) -> u64 {
