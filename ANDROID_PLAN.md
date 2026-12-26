@@ -388,10 +388,33 @@ Done:
    foreground service while the app is closed; the job then has 10 minutes and
    the next one goes on. **Not tested on a phone**, where the maker's battery
    settings may delay or stop it.
+5. **Battery-aware pacing on Android (#44, #45)** — `eco` mode slows the crawl
+   on battery, and on Android the state comes from `BatteryManager` (no
+   `/sys/class/power_supply` on a phone): `MainActivity.kt` reads the sticky
+   `ACTION_BATTERY_CHANGED` and publishes it with `Os.setenv` — a JVM `setenv`
+   reaches this process, so `util/power.rs` reads the flag with no JNI call —
+   then keeps it current from the registered receiver. Two things were wrong
+   and are fixed: the flag was only published *after* `super.onCreate`, i.e.
+   after Rust had already started, so the first scan could begin with the
+   fail-soft "on power" default (it is now published before, like the data-dir
+   paths); and each scan's pacing cache started fresh, so the first 30 s of
+   **every** scan ignored the battery entirely (`pacing_cache_start()`).
+   `pacing_cache_start` and the flag mapping are host unit tests
+   (`a_scan_starts_with_a_stale_pacing_reading`,
+   `the_android_battery_flag_reads_as_on_power_unless_true`), and the required
+   emulator job proves the chain end to end: `dumpsys battery unplug` +
+   `set status 3`, `crawl_mode=eco` seeded, then it requires the boot line
+   `battery on battery (before Rust starts)` *above* `boot: rust entry`, the
+   paced scan to log `[Kensaku pacing] eco pacing on (mode eco, on battery
+   true, …)`, and a newly added file to still become searchable — pacing is a
+   delay, never a stop.
 
 Not done:
 
-- Android battery pacing is not yet complete: generic sysfs/load probes are now enabled for Android in `util/power.rs`, but they are not BatteryManager-backed and have not been verified on device. Implement BatteryManager integration (#44, #45).
+- Battery pacing is proven on the emulator, not on a phone: a real device's
+  maker battery manager (Doze, "restrict background activity") can still delay
+  or stop the work, and eco's charging constraint means closed-app scans wait
+  for the charger. Both belong in the phone checklist, not in CI.
 - Optimized arm64 release APK: built in CI, signed by the same fixed identity
   as debug; `android.yml` verifies both certificates against
   `ci/android/expected-signing-cert.txt` and `emulator-index` installs the
@@ -638,7 +661,7 @@ sideload identity.
 | **1. Scaffold** | `tauri android init` template + committed `ci/android` overlay (fixed debug keystore + Gradle signing config), feature gates so the mobile target compiles an empty shell, `android.yml` (prepare → fixed-keystore debug APK arm64 build & upload) **and** `ci.yml` running on the session branch | Both workflow runs green on the branch; commit + Arabic report **ending with the phone-test checklist** |
 | **1b. Arabic OCR spike (early — per approval #6)** | CI job: download `arabic_PP-OCRv5_mobile_rec` (+v3) ONNX and run them on rendered Arabic sample images with known ground truth — clean renders and degraded scans; measure CER **and** right-to-left correctness (character logical order after the Paddle arabic-dict reversal, line visual→logical bidi order, Arabic-Indic digits ٠–٩, Latin embedded in Arabic lines) | **Decision made 2026-12-22 by the pre-Phase-4 bake-off (run #76): Arabic engine = Tesseract (ara+eng)**, mean CER 0.16 vs PP-OCRv5 0.40, 6x faster and 2x smaller; PP-OCR keeps the Latin path it already serves. On Android that means Tesseract4Android, reached from Rust through the `mob` plugin — see §5 "Phase 4 progress" |
 | **2. Core on mobile** | Data dir via app paths, config, single-Activity window, storage permission flow in setup, desktop-only crates gated (`tray-icon`, `global-shortcut`, `auto-launch`, `interprocess`, `open`, updater) | App launches on emulator; setup flow reachable; workflows green; desktop green. **As-built (2026-12-22):** `ci/android/overlay/…/mob/StoragePlugin.kt` + `src-tauri/src/mob.rs` (`kensaku-mob` plugin) expose `storage_status` / `request_storage` (All Files Access screen on API ≥ 30, app-settings on ≤ 29) and `pick_folder_native` (Kotlin picker → **real filesystem path**, `content://` never reaches the walker); manifest permissions patched by `tools/android-prepare.mjs` (MANAGE_EXTERNAL_STORAGE + legacy flag, idempotent). Data dir on Android = the app's internal storage, `/data/data/com.gochi.kensaku/files/kensaku`; an existing `Android/data/com.gochi.kensaku/files/kensaku` from an older build stays in use where file locks work there, otherwise its config is copied over and the index is rebuilt (`KENSAKU_DATA_DIR` + portable marker still win; shown in Doctor). `StorageScope` banner in SetupModal step 0 + Settings ▸ Indexing. The three phone notes (safe-area insets, desktop chrome hidden, folder picker) implemented. **Permission flow + picker = untested on device**. **Phone-test round 2 (2026-12-22):** (a) TLS downloads fixed — ureq `native-certs` builds an empty root store on Android (rustls-native-certs has no Android CA store); Android now verifies with webpki-roots while desktop keeps the OS store (`Cargo.toml` target-conditional feature; applies to all downloads, SHA-256 checks kept). hf-mirror.com is only a **fallback mirror** after huggingface.co (for regions where HF is blocked); the surfaced error named the mirror because it was the last attempt. (b) A failed OCR download no longer blocks setup — explicit "Skip OCR". (c) Tesseract hidden on Android (no native binary). (d) `FolderPickerActivity` (File-based) is the primary picker — storage root + Download selectable, SAF kept as fallback when storage is unreadable. |
-| **3. Indexing + extraction** | Walker/arena/SQLite/Tantivy up on Android; all pure-Rust extractors (PDF, Office, EPUB/ODT/ODF, RTF, email, parquet, delimited, markdown, text/code); incremental + watcher + WorkManager/foreground service; battery pacing via BatteryManager; crawl modes | Workflows green; **tests** (Rust unit + fixture extraction on host) pass; on-device indexing *documented as untested* unless a device run happens |
+| **3. Indexing + extraction** | Walker/arena/SQLite/Tantivy up on Android; all pure-Rust extractors (PDF, Office, EPUB/ODT/ODF, RTF, email, parquet, delimited, markdown, text/code); incremental + watcher + WorkManager/foreground service; battery pacing via BatteryManager; crawl modes | Workflows green; **tests** (Rust unit + fixture extraction on host) pass; on-device indexing *documented as untested* unless a device run happens. **Battery pacing (2026-12-22):** `BatteryManager`-backed through `MainActivity.kt`, eco mode paces the open-app scan, proven end to end on the emulator (`dumpsys battery unplug`) — see §3 item 5 |
 | **4. OCR on-device** | `libonnxruntime.so` arm64 in `jniLibs`, `ort` load path, PP-OCRv6 packs, Indra pack, scanned-PDF OCR, thumbnails; Arabic rec pack per the 1b verdict (or Tesseract4Android contingency); graceful degradation when runtime missing | Workflows green (APK contains the .so); OCR engine self-checks in `Doctor`; device behavior listed as untested pending hardware. **As-built (2026-12-22):** the runtime ships as the `onnxruntime-android:1.31.0` Gradle dependency, `ocr.rs` finds it through `/proc/self/maps` with a `dlopen`-by-soname fallback (unit-tested parser), `android.yml` verifies the artifact before the long build and the `.so` inside the APK after it. Packs and device quality remain open — see "Phase 4 progress". **Arabic on-device (2026-12-22):** Tesseract4Android 4.9.0 embedded behind the `mob` plugin, `ara`+`eng` bundled as APK assets, Android default engine = Tesseract, engine choice restored on phones; the emulator job reads one Arabic image and searches its words |
 | **5. Touch-first UI** | Phone layouts, bottom sheets, touch targets, list/grid, previews, details, home, chips/facets with touch include/exclude, themes, safe areas, back gestures, keyboard parity | `bun run test` (vitest) green incl. new RTL-safe component tests; workflows green |
 | **6. Tile + widget + shortcuts** | Kotlin: two TileServices (Open Kensaku / Pause-Resume indexing), search-bar-shaped button widget (opens app keyboard-focused), static/dynamic shortcuts; replaces tray/hotkey in the settings UI | Workflows green (manifest merges); components smoke-tested via Android lint/unit where possible |

@@ -39,11 +39,49 @@ class MainActivity : TauriActivity() {
   private val batteryReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: android.content.Context?, intent: Intent?) {
       if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
-      val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
-      val onBattery = status != BatteryManager.BATTERY_STATUS_CHARGING &&
-        status != BatteryManager.BATTERY_STATUS_FULL
-      Os.setenv("KENSAKU_ANDROID_ON_BATTERY", onBattery.toString(), true)
+      publishBattery(discharging(intent), "broadcast")
     }
+  }
+
+  /** True when the phone runs on its own battery. */
+  private fun discharging(intent: Intent): Boolean {
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+    return status != BatteryManager.BATTERY_STATUS_CHARGING &&
+      status != BatteryManager.BATTERY_STATUS_FULL
+  }
+
+  /**
+   * The charging state right now, or null when Android will not say (in which
+   * case the Rust core keeps its fail-soft default of "on power").
+   *
+   * A null receiver reads the sticky broadcast without registering anything, so
+   * this works before `super.onCreate` — no callback, no flag requirement.
+   * `BatteryManager` is the fallback for a build where that read is refused.
+   */
+  private fun currentBattery(): Boolean? {
+    val sticky = runCatching {
+      registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    }.getOrNull()
+    if (sticky != null) return discharging(sticky)
+    if (Build.VERSION.SDK_INT < 26) return null
+    val manager = getSystemService(android.content.Context.BATTERY_SERVICE) as? BatteryManager
+    return when (manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS)) {
+      BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> false
+      BatteryManager.BATTERY_STATUS_DISCHARGING,
+      BatteryManager.BATTERY_STATUS_NOT_CHARGING -> true
+      else -> null
+    }
+  }
+
+  /**
+   * Publishes the state for the Rust core, which reads this variable in
+   * `util/power.rs` (`on_battery`). Eco mode paces the crawl off it, so it has
+   * to be right before the first scan starts — the broadcast below arrives
+   * after `super.onCreate`, i.e. after Rust is already running.
+   */
+  private fun publishBattery(onBattery: Boolean, source: String) {
+    Os.setenv("KENSAKU_ANDROID_ON_BATTERY", onBattery.toString(), true)
+    Log.i("KensakuBoot", "battery on ${if (onBattery) "battery" else "power"} ($source)")
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,6 +93,9 @@ class MainActivity : TauriActivity() {
     // super.onCreate starts Rust.
     Os.setenv("KENSAKU_ANDROID_FILES_DIR", filesDir.path, true)
     getExternalFilesDir(null)?.let { Os.setenv("KENSAKU_ANDROID_EXTERNAL_DIR", it.path, true) }
+    // Same rule as the paths above: set before `super.onCreate` starts Rust, so
+    // the first scan already knows whether the charger is plugged in.
+    currentBattery()?.let { publishBattery(it, "before Rust starts") }
     super.onCreate(savedInstanceState)
     val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
     val initialBattery = if (Build.VERSION.SDK_INT >= 33) {

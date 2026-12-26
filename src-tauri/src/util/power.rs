@@ -41,9 +41,16 @@ pub fn on_battery() -> bool {
 /// battery-not-low constraints before its closed-app reconciliation.
 #[cfg(target_os = "android")]
 pub fn on_battery() -> bool {
-    std::env::var("KENSAKU_ANDROID_ON_BATTERY")
-        .map(|value| value == "true")
-        .unwrap_or(false)
+    on_battery_from_env(std::env::var("KENSAKU_ANDROID_ON_BATTERY").ok().as_deref())
+}
+
+/// Maps the value `MainActivity.kt` sets with `Os.setenv` (a JVM `setenv` reaches
+/// this process, so no JNI round trip is needed). Fail soft: a missing or
+/// unreadable value means "on power", and a scan is never slowed by a probe
+/// error — the same rule as the other platforms.
+#[cfg(any(test, target_os = "android"))]
+fn on_battery_from_env(value: Option<&str>) -> bool {
+    matches!(value, Some("true"))
 }
 
 #[cfg(windows)]
@@ -160,5 +167,17 @@ mod tests {
     fn os_probes_never_panic() {
         let _ = on_battery();
         let _ = heavy_load();
+    }
+
+    /// The Android flag is a string written by Kotlin; every value other than
+    /// "true" — absent, empty, misspelled — must read as "on power", so a
+    /// broken probe can only ever index at full speed, never pause.
+    #[test]
+    fn the_android_battery_flag_reads_as_on_power_unless_true() {
+        assert!(on_battery_from_env(Some("true")));
+        assert!(!on_battery_from_env(Some("false")));
+        assert!(!on_battery_from_env(Some("")));
+        assert!(!on_battery_from_env(Some("TRUE")));
+        assert!(!on_battery_from_env(None));
     }
 }

@@ -235,6 +235,50 @@ snap "after closed changes"
 [ -z "$BAD" ] || fail "a change made while the app was closed was missed:
 $LOG"
 
+# Phase 3 leftover, measured here: eco mode is supposed to slow the crawl while
+# the phone lives on its battery (ANDROID_PLAN.md §5 row 3, "battery pacing via
+# BatteryManager"). The emulator can fake that state, so this asserts the whole
+# chain instead of trusting it: Android says "discharging" -> MainActivity
+# publishes it before Rust starts -> the Rust core reads it and paces.
+STEP="eco mode paces the scan while the phone is on battery"
+# Both halves of the state, so the test does not depend on how the emulator's
+# dumpsys derives "status" from "unplugged": 3 = BATTERY_STATUS_DISCHARGING.
+adb shell dumpsys battery unplug
+adb shell dumpsys battery set status 3
+grep -q '"crawl_mode": "balanced"' "$TMP/config-all.json" ||
+  fail "the app's own config no longer carries the default crawl_mode, so eco cannot be seeded: $(grep -o '"crawl_mode":[^,]*' "$TMP/config-all.json" | head -n 1)"
+sed 's#"crawl_mode": "balanced"#"crawl_mode": "eco"#' "$TMP/config-all.json" > "$TMP/config-eco.json"
+grep -q '"crawl_mode": "eco"' "$TMP/config-eco.json" ||
+  fail "switching the seeded config to eco did not take: $(grep -o '"crawl_mode":[^,]*' "$TMP/config-eco.json" | head -n 1)"
+printf 'eco-pacing-token\n' > "$TMP/eco-pacing.txt"
+adb shell am force-stop "$PKG"
+put_data "$TMP/config-eco.json" config.json || fail "cannot seed the eco config: $PUT_DATA_ERROR"
+adb push "$TMP/eco-pacing.txt" "$DOCS/eco-pacing.txt" >/dev/null ||
+  fail "cannot push the eco pacing fixture"
+launch
+wait_log '\[Kensaku pacing\]' 180 || {
+  BATTERY="$(since | grep -iE 'KensakuBoot.*battery|Kensaku pacing|on_battery' | tail -n 8)"
+  fail "eco mode never reported a pacing decision while the emulator was unplugged:
+$BATTERY"
+}
+PACING="$(since | grep -m1 '\[Kensaku pacing\]' | tr -s ' ')"
+grep -q 'eco pacing on' <<< "$PACING" ||
+  fail "the crawl read the battery state wrong: $PACING"
+grep -q 'on battery true' <<< "$PACING" ||
+  fail "the crawl did not see the unplugged battery: $PACING"
+# The state must be known before Rust's first scan, not only after the
+# broadcast that arrives once the directories are already being walked.
+EARLY="$(since | grep -n 'battery on battery (before Rust starts)' | head -n 1 | cut -d: -f1)"
+RUST="$(since | grep -n 'boot: rust entry' | head -n 1 | cut -d: -f1)"
+[ -n "$EARLY" ] && [ -n "$RUST" ] && [ "$EARLY" -lt "$RUST" ] ||
+  fail "the battery state was not published before Rust started (battery line ${EARLY:-missing}, rust entry ${RUST:-missing})"
+report notice "Battery pacing" "$PACING"
+# Pacing is a delay per file, not a stop: the file still has to be indexed.
+expect eco-pacing-token eco-pacing.txt 180 ||
+  fail "the paced scan did not index the new file:
+$LOG"
+adb shell dumpsys battery reset
+
 # Phase 4: Arabic OCR happens in the embedded Tesseract (Tesseract4Android),
 # because there is no `tesseract` binary on Android and the bake-off measured
 # Tesseract at mean CER 0.16 against PP-OCRv5's 0.40 (ANDROID_PLAN.md §5).

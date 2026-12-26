@@ -152,6 +152,19 @@ const MAX_EXTRACTION_ATTEMPTS: u32 = 3;
 /// 1: Arabic and Hebrew in reading order.
 const PDF_TEXT_REVISION: &str = "1";
 
+/// How long a scan may reuse its battery/load reading before asking again.
+/// Short enough that unplugging the phone is noticed inside a scan, long
+/// enough that `/proc/loadavg` is not read for every file.
+const PACING_RECHECK: Duration = Duration::from_secs(30);
+
+/// Start of a scan's pacing cache, aged past [`PACING_RECHECK`] so the first
+/// file asks the OS instead of using a guess. A cache that starts "fresh" made
+/// eco mode ignore the battery for the first 30 s of every scan — the part of a
+/// scan that a phone with a few new photos spends most of its time in.
+fn pacing_cache_start() -> Instant {
+    Instant::now().checked_sub(PACING_RECHECK).unwrap_or_else(Instant::now)
+}
+
 fn fnv_hash(data: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in data.as_bytes() {
@@ -717,8 +730,21 @@ impl IndexerManager {
         let crawl_mode = config.read().crawl_mode;
         let should_pace = {
             let mut cached = battery.lock();
-            if cached.0.elapsed() >= Duration::from_secs(30) {
-                cached.1 = crate::util::power::should_pace(crawl_mode);
+            if cached.0.elapsed() >= PACING_RECHECK {
+                let fresh = crate::util::power::should_pace(crawl_mode);
+                if fresh != cached.1 {
+                    // The decision flips rarely, so this is one line per change
+                    // in logcat — the only way to see from outside whether eco
+                    // mode noticed the charger came out.
+                    crate::say_err!(
+                        "[Kensaku pacing] eco pacing {} (mode {}, on battery {}, heavy load {})",
+                        if fresh { "on" } else { "off" },
+                        crawl_mode.as_str(),
+                        crate::util::power::on_battery(),
+                        crate::util::power::heavy_load()
+                    );
+                }
+                cached.1 = fresh;
                 cached.0 = Instant::now();
             }
             cached.1
@@ -1126,7 +1152,9 @@ impl IndexerManager {
             let producer_app = Arc::clone(&app_handle);
             let producer_config = Arc::clone(&config_arc);
             let producer_cancel = Arc::clone(&cancel_requested);
-            let battery_state = Arc::new(Mutex::new((Instant::now(), false)));
+            // Aged past the recheck interval (see `pacing_cache_start`): the
+            // first file of a scan must already know the charger state.
+            let battery_state = Arc::new(Mutex::new((pacing_cache_start(), false)));
             let pace_gate = Arc::new(Mutex::new(Instant::now()));
             let producer_query_flag = Arc::clone(&query_in_flight);
 
@@ -2760,6 +2788,13 @@ mod tests {
             char_bloom: 0,
             content_pending,
         }
+    }
+
+    /// The pacing cache has to start old enough that the first file of a scan
+    /// asks the battery instead of spending 30 s on a stale "on power" guess.
+    #[test]
+    fn a_scan_starts_with_a_stale_pacing_reading() {
+        assert!(pacing_cache_start().elapsed() >= PACING_RECHECK);
     }
 
     #[test]
