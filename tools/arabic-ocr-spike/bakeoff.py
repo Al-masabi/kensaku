@@ -208,6 +208,16 @@ def mb(size: int) -> str:
     return f"{size / 1048576:.1f} MB"
 
 
+def emit(title: str, text: str, level: str = "notice") -> None:
+    """Publish a table as a GitHub annotation (readable without the job log).
+
+    Each annotation is cut at 4096 bytes by GitHub, so the tables are trimmed
+    here first; the full data stays in out/bakeoff.json.
+    """
+    escaped = text[:3800].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::{level} title={title}::{escaped}")
+
+
 def main() -> int:
     spec = json.loads(EXPECTED.read_text(encoding="utf-8"))
 
@@ -301,6 +311,15 @@ def main() -> int:
         )
     print()
 
+    per_fixture = ["fixture | PP-OCR CER (ink extent) | Tesseract CER | PP-OCR text | Tesseract text"]
+    for name, r in results.items():
+        per_fixture.append(
+            f"{name} | {r['ppocr']['cer_ink']:.2f} | {r['tesseract']['cer']:.2f} "
+            f"| {ws(r['ppocr']['ink_text'])[:70]} "
+            f"| {ws(r['tesseract']['per_psm'][str(r['tesseract']['best_psm'])]['text'])[:70]}"
+        )
+    emit("Bake-off: CER per fixture", "\n".join(per_fixture))
+
     print("== detector fragmentation and the strip-extent fix ==")
     print("| fixture | fragments | bands | ink wider than det | CER det -> ink |")
     print("|---|---|---|---|---|")
@@ -311,6 +330,15 @@ def main() -> int:
             f"| {r['ppocr']['cer_det']:.2f} -> {r['ppocr']['cer_ink']:.2f} |"
         )
     print()
+
+    strips = ["fixture | fragments | bands | bands where ink is wider | CER det -> ink"]
+    for name, r in results.items():
+        wider = sum(1 for b in r["ppocr"]["bands"] if b["ink_width"] > b["det_width"] + 1)
+        strips.append(
+            f"{name} | {r['ppocr']['fragments']} | {len(r['ppocr']['bands'])} | {wider} "
+            f"| {r['ppocr']['cer_det']:.2f} -> {r['ppocr']['cer_ink']:.2f}"
+        )
+    emit("Bake-off: detector fragments and the ink-extent fix", "\n".join(strips))
 
     pp_sizes, tess_sizes = ppocr_sizes(), tesseract_sizes()
     pp_ms = np.mean([r["ppocr"]["ms_per_mp"] for r in results.values()])
@@ -353,6 +381,14 @@ def main() -> int:
             reason = "CER and RTL order tie; smaller size/speed ratio"
     print(f"VERDICT: {winner} — {reason}")
     print()
+    emit(
+        "Bake-off: speed, size and verdict",
+        f"PP-OCRv5 (arabic rec): mean CER {ppocr_mean:.2f}, {pp_ms:.0f} ms/MP, {mb(pp_size)}, "
+        f"RTL failures {ppocr_reversed}\n"
+        f"Tesseract ara+eng: mean CER {tess_mean:.2f}, {tess_ms:.0f} ms/MP, {mb(tess_size)}, "
+        f"RTL failures {tess_reversed}\n"
+        f"VERDICT: {winner} — {reason}",
+    )
 
     OUT_DIR.mkdir(exist_ok=True)
     payload = {
