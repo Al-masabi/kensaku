@@ -412,8 +412,8 @@ Done:
    and search` job is green, and that step is three hard assertions, so green
    means the unplugged emulator produced the paced decision with the battery
    state known before Rust started. The line itself is the eleventh notice in
-   that job and GitHub keeps ten, so read it in the job's logcat artifact
-   (`ui-battery`/`logcat.txt`) rather than in the annotations. The screen dump
+   that job and GitHub keeps ten, so read it in the `logcat.txt` of the
+   `emulator-index-screens-and-logcat` artifact rather than in the annotations. The screen dump
    in the failing attempt that led here already showed the other half: on
    `dumpsys battery unplug` a running app logged `battery on battery
    (broadcast)`, so Kotlin-side detection was never in doubt.
