@@ -576,6 +576,14 @@ Done:
    of keeping the text the old size made. The emulator job asserts reuse —
    fewer `tesseract engine #n ready` lines than `tesseract4android read`
    lines — and that at least two images were read.
+   Verified on `0f6d8fb` (CI 51950806831 ✓, Android 51950806814 ✓ including the
+   reuse assertion and the release install-over; Arabic OCR spike 51950806780
+   ✓). The emulator's own OCR signature reads `tesseract:3:0`, which is the
+   proof that an index built before this change will re-read its images once
+   instead of keeping the old text. First cut of the Kotlin did not compile
+   (a doc-comment lint in `ocr.rs`, and a counter named `read` beside
+   `fun read`): the Rust job caught the first, the second was fixed before the
+   build ever ran.
    **Not measured on the phone:** the speed-up is reasoned and structurally
    verified, not benchmarked on that SoC. Speed on a laptop is ~10× per core
    before any of this; what is planted here removes the *avoidable* factors,
