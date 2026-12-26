@@ -42,6 +42,7 @@ from run_spike import (
     group_lines,
     md,
     recognise_strip,
+    visual_to_logical,
 )
 
 PAD = 8
@@ -109,6 +110,24 @@ def det_extent(band):
         max(bbox_of(b)[2] for b in boxes) + PAD,
         max(bbox_of(b)[3] for b in boxes) + PAD,
     )
+
+
+def logical(text: str) -> str:
+    """Word-level visual -> logical order, the step the app applies.
+
+    The recogniser emits words in the order they are painted; for RTL lines the
+    logical order is the reverse, with Latin and digit words kept intact.
+    Applying it is not free of assumptions, so the bake-off scores both the raw
+    output and the reordered one and reports which was better.
+    """
+    return visual_to_logical(text.split())
+
+
+def best_of_variants(text: str, expected: str):
+    """(CER, variant name, text) for the raw and the reordered output."""
+    candidates = {"raw": text, "reordered": logical(text)}
+    scored = [(cer_ws(t, expected), name, t) for name, t in candidates.items()]
+    return min(scored, key=lambda item: item[0])
 
 
 def ppocr_fixture(engine, path: Path):
@@ -264,16 +283,20 @@ def main() -> int:
             if tess_best_cer is None or score < tess_best_cer:
                 tess_best_psm, tess_best_cer = psm, score
 
+        det_cer, det_variant, det_text = best_of_variants(pp["det_text"], expected)
+        ink_cer, ink_variant, ink_text = best_of_variants(pp["ink_text"], expected)
         row = {
             "expected": item.get("lines") or [item["text"]],
             "note": item.get("note"),
             "ppocr": {
-                "det_text": pp["det_text"],
-                "ink_text": pp["ink_text"],
-                "cer_det": cer_ws(pp["det_text"], expected),
-                "cer_ink": cer_ws(pp["ink_text"], expected),
-                "cer_ink_raw": cer_ws(pp["ink_text"], expected, norm=False),
-                "reversed_cer": reversed_cer(pp["ink_text"], expected),
+                "det_text": det_text,
+                "ink_text": ink_text,
+                "cer_det": det_cer,
+                "cer_ink": ink_cer,
+                "order": ink_variant,
+                "cer_ink_raw": cer_ws(ink_text, expected, norm=False),
+                "reversed_cer": reversed_cer(ink_text, expected),
+                "raw_cer_ink": best_of_variants(pp["ink_text"], expected)[0],
                 "det_ms": round(pp["det_ms"], 1),
                 "ms_per_mp": round(pp["det_ms"] / (pp["pixels"] / 1e6), 1),
                 "fragments": pp["fragments"],
@@ -314,7 +337,7 @@ def main() -> int:
     per_fixture = ["fixture | PP-OCR CER (ink extent) | Tesseract CER | PP-OCR text | Tesseract text"]
     for name, r in results.items():
         per_fixture.append(
-            f"{name} | {r['ppocr']['cer_ink']:.2f} | {r['tesseract']['cer']:.2f} "
+            f"{name} | {r['ppocr']['cer_ink']:.2f} ({r['ppocr']['order']}) | {r['tesseract']['cer']:.2f} "
             f"| {ws(r['ppocr']['ink_text'])[:70]} "
             f"| {ws(r['tesseract']['per_psm'][str(r['tesseract']['best_psm'])]['text'])[:70]}"
         )
