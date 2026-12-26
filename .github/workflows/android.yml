@@ -215,27 +215,28 @@ jobs:
           test -n "$RELEASE_APK"
           LISTING="$(unzip -l "$RELEASE_APK")"
           printf '%s\n' "$LISTING" | grep -E 'lib/.*/libonnxruntime\.so' | tee /dev/stderr
-          SIZE="$(printf '%s\n' "$LISTING" | awk '/lib\/arm64-v8a\/libonnxruntime\.so/ {print $1}' | head -n 1)"
-          test -n "$SIZE"
-          if [ "$SIZE" -lt 3000000 ]; then
-            echo "::error title=OCR runtime too small::libonnxruntime.so is $SIZE bytes in $RELEASE_APK; a real ONNX Runtime build is several megabytes."
+          ONNX_SIZE="$(printf '%s\n' "$LISTING" | awk '/lib\/arm64-v8a\/libonnxruntime\.so/ {print $1}' | head -n 1)"
+          test -n "$ONNX_SIZE"
+          if [ "$ONNX_SIZE" -lt 3000000 ]; then
+            echo "::error title=OCR runtime too small::libonnxruntime.so is $ONNX_SIZE bytes in $RELEASE_APK; a real ONNX Runtime build is several megabytes."
             exit 1
           fi
           # Tesseract4Android (Arabic OCR, ANDROID_PLAN.md §5 phase 4): the
           # library's own binaries plus the language data the app needs before
           # it can read a single Arabic image.
-          printf '%s\n' "$LISTING" | grep -E 'lib/arm64-v8a/lib(tesseract|leptonica)\.so' | tee /dev/stderr
-          for lib in libtesseract libleptonica; do
-            SIZE="$(printf '%s\n' "$LISTING" | awk -v want="lib/arm64-v8a/$lib.so" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
-            if [ -z "$SIZE" ] || [ "$SIZE" -lt 200000 ]; then
-              echo "::error title=$lib.so missing::The release APK has no usable lib/arm64-v8a/$lib.so, so Arabic OCR cannot run on the phone. Check the tesseract4android dependency in ci/android/overlay/app/build.gradle.kts and the JitPack repository added by tools/android-prepare.mjs."
+          TESS_TESSERACT="$(printf '%s\n' "$LISTING" | awk -v want="lib/arm64-v8a/libtesseract.so" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
+          TESS_LEPTONICA="$(printf '%s\n' "$LISTING" | awk -v want="lib/arm64-v8a/libleptonica.so" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
+          for pair in "libtesseract=$TESS_TESSERACT" "libleptonica=$TESS_LEPTONICA"; do
+            name="${pair%%=*}"
+            size="${pair##*=}"
+            if [ -z "$size" ] || [ "$size" -lt 200000 ]; then
+              echo "::error title=$name.so missing::The release APK has no usable lib/arm64-v8a/$name.so ($size bytes), so Arabic OCR cannot run on the phone. lib/ entries in the APK: $(printf '%s\n' "$LISTING" | grep -E 'lib/' | head -n 20 | tr -s ' ' ' ' | paste -sd ';' -)"
               exit 1
             fi
-            printf 'TESS_%s=%s\n' "$lib" "$SIZE" >> "$GITHUB_ENV"
           done
           ARABIC_DATA="$(printf '%s\n' "$LISTING" | awk -v want="assets/tessdata/ara.traineddata" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
           if [ -z "$ARABIC_DATA" ] || [ "$ARABIC_DATA" -lt 1000000 ]; then
-            echo "::error title=ara.traineddata missing::The APK carries no assets/tessdata/ara.traineddata (or it is truncated), so the first Arabic image would need a download. tools/android-prepare.mjs bundles it from tessdata_fast."
+            echo "::error title=ara.traineddata missing::The APK carries no assets/tessdata/ara.traineddata (or it is truncated), so the first Arabic image would need a download. tools/android-prepare.mjs bundles it from tessdata_fast. assets/ entries in the APK: $(printf '%s\n' "$LISTING" | grep -E 'assets/' | head -n 10 | tr -s ' ' ' ' | paste -sd ';' -)"
             exit 1
           fi
           # ONNX Runtime links the shared C++ runtime; tools/android-prepare.mjs
@@ -247,7 +248,7 @@ jobs:
           fi
           {
             echo '## OCR runtime in the APK'
-            echo "- lib/arm64-v8a/libonnxruntime.so: $SIZE bytes"
+            echo "- lib/arm64-v8a/libonnxruntime.so: $ONNX_SIZE bytes"
             echo "- lib/arm64-v8a/libc++_shared.so: $CXX_ARM64 bytes"
             echo "- lib/x86_64/libonnxruntime.so: $(printf '%s\n' "$LISTING" | awk '/lib\/x86_64\/libonnxruntime\.so/ {print $1}' | head -n 1) bytes"
             echo "- lib/arm64-v8a/libtesseract.so: $TESS_libtesseract bytes"
