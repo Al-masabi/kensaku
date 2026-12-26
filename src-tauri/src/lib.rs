@@ -719,6 +719,8 @@ pub fn run() {
             // phase 4).
             #[cfg(target_os = "android")]
             {
+                // The OCR path runs on indexer threads, which have no handle.
+                crate::mob::remember_app(app.handle());
                 std::thread::spawn(crate::ocr::log_runtime_probe);
             }
             // Watch for a second launch (`--toggle`, or a plain Start-menu

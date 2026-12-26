@@ -205,6 +205,73 @@ for (const variant of ["values", "values-night"]) {
   console.log(`[android-prepare] set the launch background in ${variant}/themes.xml`);
 }
 
+// Tesseract4Android (Arabic OCR on the device, ANDROID_PLAN.md §5 phase 4) is
+// published on JitPack only, not Maven Central. The generated root build lists
+// google() and mavenCentral() for every module; add JitPack beside them so the
+// `cz.adaptech.tesseract4android` coordinate in the overlay resolves. The
+// template's settings.gradle only does `include`, so allprojects is the place.
+{
+  const rootBuild = join(genAndroid, "build.gradle.kts");
+  let root = readFileSync(rootBuild, "utf8");
+  if (!root.includes("jitpack.io")) {
+    const patched = root.replace(
+      /allprojects\s*\{\s*repositories\s*\{/,
+      (head) =>
+        `${head}\n        // Kensaku: Tesseract4Android (Arabic OCR) is published on JitPack.` +
+        `\n        maven { url = uri("https://jitpack.io") }`,
+    );
+    if (patched === root) {
+      console.error("[android-prepare] no allprojects repositories block to add JitPack to");
+      process.exit(1);
+    }
+    writeFileSync(rootBuild, patched);
+    root = patched;
+    console.log("[android-prepare] added the JitPack repository to build.gradle.kts");
+  }
+  if (!root.includes("jitpack.io")) {
+    console.error("[android-prepare] JitPack repository missing from build.gradle.kts");
+    process.exit(1);
+  }
+}
+
+// Tesseract language data for the embedded library (ANDROID_PLAN.md §5 phase
+// 4): `ara` + `eng` from the official `tessdata_fast` set (~1.4 + ~1.9 MB),
+// bundled as APK assets so the first Arabic image is read with no network —
+// the indexer is offline by design — and so the emulator tests do not depend
+// on GitHub's CDN. TessOcr.kt copies them into <filesDir>/tesseract/tessdata
+// on first use; a build without network keeps going and the app falls back to
+// downloading them at runtime.
+{
+  const base = "https://github.com/tesseract-ocr/tessdata_fast/raw/main/";
+  // Below these sizes the file is a truncated download or an error page.
+  const files = { "ara.traineddata": 1_000_000, "eng.traineddata": 1_000_000 };
+  const assets = join(genAndroid, "app", "src", "main", "assets", "tessdata");
+  mkdirSync(assets, { recursive: true });
+  let staged = 0;
+  for (const [name, minBytes] of Object.entries(files)) {
+    const target = join(assets, name);
+    if (existsSync(target) && statSync(target).size >= minBytes) {
+      staged += 1;
+      continue;
+    }
+    try {
+      const response = await fetch(base + name);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length < minBytes) throw new Error(`only ${bytes.length} bytes`);
+      writeFileSync(target, bytes);
+      staged += 1;
+      console.log(`[android-prepare] bundled ${name} (${bytes.length} bytes)`);
+    } catch (error) {
+      console.log(
+        `[android-prepare] could not fetch ${name}: ${error.message} — ` +
+          "the app will download it on first use instead",
+      );
+    }
+  }
+  console.log(`[android-prepare] Tesseract language files bundled: ${staged}/${Object.keys(files).length}`);
+}
+
 // ONNX Runtime's Android build links the shared C++ runtime
 // (`-DANDROID_STL=c++_shared`, ANDROID_PLAN.md §5 phase 4), while its AAR
 // carries only libonnxruntime.so. Copy the NDK's libc++_shared.so into

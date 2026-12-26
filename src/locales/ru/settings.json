@@ -308,6 +308,7 @@
     "engineDescription": "Выберите один. Все читают изображения; это альтернативы.",
     "engineAria": "Движок OCR",
     "tesseractOption": "Tesseract (чистый ASCII, отдельная установка)",
+    "tesseractOptionAndroid": "Tesseract (встроен: арабский + английский)",
     "ppocrOption": "PP-OCRv6 (рекомендуется · плотный UI, быстро)",
     "indraOption": "Indra OCR (многоязычный, повёрнутые сканы)",
     "pack": "Пакет {{name}}",

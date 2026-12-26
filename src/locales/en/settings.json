@@ -310,6 +310,7 @@
     "engineDescription": "Pick one. All read images; they are alternatives.",
     "engineAria": "OCR engine",
     "tesseractOption": "Tesseract (clean ASCII, separate install)",
+    "tesseractOptionAndroid": "Tesseract (embedded: Arabic + English)",
     "ppocrOption": "PP-OCRv6 (recommended · dense UI, fast)",
     "indraOption": "Indra OCR (multilingual, rotated scans)",
     "pack": "{{name}} pack",

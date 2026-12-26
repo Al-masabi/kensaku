@@ -77,6 +77,7 @@
     "title": "Read the text in your images",
     "lead": "Screenshots, scans and photos become searchable. Pick an engine.",
     "tesseractNote": "Fast, clean ASCII text; no download needed. Fallback engine.",
+    "tesseractNoteAndroid": "Embedded in the app, no download: reads Arabic and English.",
     "ppocrNote": "Recommended. ~6 MB, highest recall on dense UI screenshots, fastest batch throughput.",
     "indraNote": "~27 MB, 80+ languages, rotated/skewed scans; comparable recall, slightly slower.",
     "notInstalled": "Not installed",

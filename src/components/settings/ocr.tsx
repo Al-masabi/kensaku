@@ -96,18 +96,10 @@ export function OcrField({
   const [copied, setCopied] = useState<string | null>(null);
   const platform = pickPlatform();
 
-  /* Tesseract cannot exist on Android (no native binary), so the engine
-     clamps to a pack engine there and any stale "tesseract" config is
-     normalized once. */
-  const engine: OcrEngine = (() => {
-    const chosen = config.ocr_engine ?? "tesseract";
-    return isAndroid() && chosen === "tesseract" ? "accurate" : chosen;
-  })();
-  useEffect(() => {
-    if (isAndroid() && config.ocr_engine === "tesseract") {
-      setConfig((c) => (c ? { ...c, ocr_engine: "accurate" } : c));
-    }
-  }, [config.ocr_engine, setConfig]);
+  /* Tesseract means the same engine on every platform: the system binary on
+     desktop, Tesseract4Android inside the APK on a phone (ANDROID_PLAN.md §5
+     phase 4 — the bake-off picked it for Arabic by mean CER 0.16 vs 0.40). */
+  const engine: OcrEngine = config.ocr_engine ?? "tesseract";
   const packInfo = engine === "tesseract" ? null : PACKS[engine];
 
   const check = useCallback(async () => {
@@ -176,6 +168,20 @@ export function OcrField({
     setRechecking(false);
   };
 
+  /* Android: the language data is bundled in the APK, so `download_ocr_language`
+     copies it out of the assets — no network unless it is missing from the
+     build. The command is the desktop one, which Settings already had. */
+  const installLanguages = async () => {
+    setRechecking(true);
+    try {
+      setStatus(await invoke<OcrStatus>("download_ocr_language"));
+    } catch (err) {
+      console.warn("download_ocr_language failed:", err);
+    } finally {
+      setRechecking(false);
+    }
+  };
+
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -237,6 +243,16 @@ export function OcrField({
     <>
       <TriangleAlert className="h-3 w-3 shrink-0 text-warning" />
       <span className="text-warning">{t("ocr.noLanguages")}</span>
+      {isAndroid() && (
+        <button
+          type="button"
+          onClick={installLanguages}
+          disabled={rechecking}
+          className="ml-1 text-[11px] text-accent underline hover:opacity-80 disabled:opacity-50"
+        >
+          {t("ocr.download")}
+        </button>
+      )}
     </>
   ) : status?.available ? (
     <span className="font-mono text-muted">
@@ -277,9 +293,9 @@ export function OcrField({
           }
           className="h-8 w-full min-w-0 rounded-control border border-line bg-[var(--panel)] px-2 text-[11px] text-fg md:w-auto"
         >
-          {!isAndroid() && (
-            <option value="tesseract">{t("ocr.tesseractOption")}</option>
-          )}
+          <option value="tesseract">
+            {t(isAndroid() ? "ocr.tesseractOptionAndroid" : "ocr.tesseractOption")}
+          </option>
           <option value="accurate" disabled={!status?.accurate_compiled}>
             {t("ocr.ppocrOption")}
           </option>
@@ -519,15 +535,29 @@ export function OcrField({
           <p className="text-[12px] leading-[18px] text-muted">
             {t("ocr.languageData")}
           </p>
-          <button
-            type="button"
-            disabled={rechecking}
-            onClick={recheck}
-            className="btn btn-secondary h-8 px-3 text-[12px]"
-          >
-            <RefreshCw className={`h-3 w-3 ${rechecking ? "animate-spin" : ""}`} aria-hidden={rechecking} />
-            {t("ocr.recheck")}
-          </button>
+          <div className="flex items-center gap-2">
+            {/* Android: the data ships inside the APK, so this copies it out
+                instead of sending the user through setup again. */}
+            {isAndroid() && (
+              <button
+                type="button"
+                disabled={rechecking}
+                onClick={installLanguages}
+                className="btn btn-primary h-8 px-3 text-[12px]"
+              >
+                {t("ocr.download")}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={rechecking}
+              onClick={recheck}
+              className="btn btn-secondary h-8 px-3 text-[12px]"
+            >
+              <RefreshCw className={`h-3 w-3 ${rechecking ? "animate-spin" : ""}`} aria-hidden={rechecking} />
+              {t("ocr.recheck")}
+            </button>
+          </div>
         </div>
       )}
     </div>

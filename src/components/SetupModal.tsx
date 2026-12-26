@@ -58,12 +58,12 @@ function pickEngine(status: OcrStatus): OcrEngine {
   return "tesseract";
 }
 
-/* Preselects the engine for this platform. Tesseract cannot exist on
-   Android (no native binary ships with the APK), so a phone always lands
-   on a pack engine. */
+/* Preselects the engine. Tesseract exists on every platform now: the system
+   binary on desktop, Tesseract4Android inside the APK on a phone, which the
+   Arabic bake-off measured well ahead of PP-OCRv5 (ANDROID_PLAN.md §5 phase 4),
+   so the configured engine is what the user gets. */
 function chooseEngine(status: OcrStatus | null): OcrEngine {
-  const picked = status ? pickEngine(status) : "tesseract";
-  return isAndroid() && picked === "tesseract" ? "accurate" : picked;
+  return status ? pickEngine(status) : "tesseract";
 }
 
 export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void }) {
@@ -738,14 +738,14 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
           </div>
 
           <div className="flex flex-col gap-2">
-            {/* Tesseract ships no Android binary — hiding the card there is
-                honest (see ANDROID_PLAN.md engine rows). */}
-            {!isAndroid() && (
+            {/* Tesseract is embedded on Android (Tesseract4Android), so the
+                card is offered there too; its language data is copied out of
+                the APK by the same download button. */}
             <EngineOption
               selected={selectedOcrEngine === "tesseract"}
               onSelect={() => setSelectedOcrEngine("tesseract")}
               name="Tesseract"
-              note={t("ocr.tesseractNote")}
+              note={t(isAndroid() ? "ocr.tesseractNoteAndroid" : "ocr.tesseractNote")}
               ready={Boolean(ocrStatus?.available)}
               busy={ocrBusy}
               disabled={ocrBusy || !ocrStatus?.engine_present}
@@ -762,7 +762,6 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
                 }
               }}
             />
-            )}
             <EngineOption
               selected={selectedOcrEngine === "accurate"}
               onSelect={() => setSelectedOcrEngine("accurate")}

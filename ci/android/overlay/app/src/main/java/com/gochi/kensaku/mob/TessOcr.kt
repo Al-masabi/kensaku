@@ -1,0 +1,149 @@
+// Kensaku — embedded Tesseract for Arabic OCR on Android (ANDROID_PLAN.md §5
+// "Phase 4 progress").
+//
+// The pre-Phase-4 bake-off picked Tesseract (ara+eng) over PP-OCRv5 by the
+// numbers (mean CER 0.16 vs 0.40, 6x faster, half the size), and Android has no
+// `tesseract` binary to shell out to, so the library ships inside the APK via
+// JitPack (cz.adaptech.tesseract4android, Tesseract 5.5.1 + Leptonica 1.85).
+//
+// The Rust core reaches this class through the `kensaku-mob` plugin:
+//   * `tessStatus` — is the language data on disk, where does it live;
+//   * `tessOcr`    — read one image, downloading `ara`/`eng` on first use.
+//
+// Language data: `tessdata_fast` from the official tesseract-ocr repository
+// (ara ≈ 1.4 MB, eng ≈ 1.9 MB), stored under the app's private files dir as
+// `<filesDir>/tesseract/tessdata/<lang>.traineddata` — the layout TessBaseAPI
+// requires, and a place API 29+ allows it to read.
+
+package com.gochi.kensaku.mob
+
+import android.content.Context
+import com.googlecode.tesseract.android.TessBaseAPI
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+object TessOcr {
+  /** Languages used for indexing: Arabic plus English for mixed documents. */
+  private const val LANGUAGES = "ara+eng"
+  private val FILES = listOf("ara.traineddata", "eng.traineddata")
+
+  /** Official `tessdata_fast` files (same models the desktop Tesseract uses). */
+  private const val SOURCE = "https://github.com/tesseract-ocr/tessdata_fast/raw/main/"
+
+  /** A traineddata cut short by a dropped connection is worse than none. */
+  private const val MIN_BYTES = 200_000L
+
+  class Status(val ready: Boolean, val dataPath: String, val error: String?)
+
+  /** `<filesDir>/tesseract`, the directory TessBaseAPI is initialised with. */
+  fun root(context: Context): File = File(context.filesDir, "tesseract")
+
+  fun tessdata(context: Context): File = File(root(context), "tessdata")
+
+  /** What is on disk right now. Never downloads. */
+  fun status(context: Context): Status {
+    val dir = tessdata(context)
+    val missing = FILES.filter { !File(dir, it).isFile() || File(dir, it).length() < MIN_BYTES }
+    val error = if (missing.isEmpty()) null else "language data missing: ${missing.joinToString(", ")}"
+    return Status(missing.isEmpty(), root(context).absolutePath, error)
+  }
+
+  /**
+   * Puts whatever is missing in place. Returns an error message, or null.
+   *
+   * The APK ships `assets/tessdata/{ara,eng}.traineddata` (tools/android-prepare.mjs
+   * fetches them at build time), so the first Arabic image works with no
+   * network. The download is the fallback for a build that could not bundle
+   * them, and for languages added later.
+   */
+  fun ensure(context: Context): String? {
+    val dir = tessdata(context)
+    if (!dir.isDirectory && !dir.mkdirs()) return "cannot create ${dir.absolutePath}"
+    for (name in FILES) {
+      val target = File(dir, name)
+      if (target.isFile() && target.length() >= MIN_BYTES) continue
+      if (copyBundled(context, name, target)) continue
+      try {
+        download(SOURCE + name, target)
+      } catch (e: Exception) {
+        return "download failed for $name: ${e.message}"
+      }
+    }
+    return null
+  }
+
+  /** Copies the language file bundled in the APK. False when there is none. */
+  private fun copyBundled(context: Context, name: String, target: File): Boolean {
+    val part = File(target.parentFile, "${target.name}.part")
+    return try {
+      context.assets.open("tessdata/$name").use { input ->
+        part.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+      }
+      val usable = part.length() >= MIN_BYTES && part.renameTo(target)
+      if (!usable) part.delete()
+      if (usable) {
+        android.util.Log.i("KensakuOcr", "copied bundled $name (${target.length()} bytes)")
+      }
+      usable
+    } catch (e: java.io.IOException) {
+      // Not bundled in this build: the download below covers it.
+      part.delete()
+      false
+    }
+  }
+
+  private fun download(url: String, target: File) {
+    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+      connectTimeout = 20_000
+      readTimeout = 60_000
+      instanceFollowRedirects = true
+      setRequestProperty("Accept", "application/octet-stream")
+    }
+    try {
+      val code = connection.responseCode
+      if (code != HttpURLConnection.HTTP_OK) throw IllegalStateException("HTTP $code")
+      // Write beside the target and rename, so an interrupted download never
+      // leaves a truncated file that looks usable.
+      val part = File(target.parentFile, "${target.name}.part")
+      connection.inputStream.use { input ->
+        part.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+      }
+      if (part.length() < MIN_BYTES) {
+        part.delete()
+        throw IllegalStateException("only ${part.length()} bytes")
+      }
+      if (!part.renameTo(target)) {
+        part.delete()
+        throw IllegalStateException("cannot move into place")
+      }
+      android.util.Log.i("KensakuOcr", "downloaded ${target.name} (${target.length()} bytes)")
+    } finally {
+      connection.disconnect()
+    }
+  }
+
+  /**
+   * Reads one image. TessBaseAPI is not thread-safe, so callers serialise on
+   * this object (the Rust indexer can ask from several threads).
+   *
+   * `PSM_SINGLE_BLOCK` (6) is what the bake-off measured best on both fixtures
+   * classes the app sees: a photographed page and a screenshot.
+   */
+  @Synchronized
+  fun read(context: Context, path: String): String {
+    val file = File(path)
+    if (!file.isFile) throw IllegalStateException("no such image: $path")
+    val tess = TessBaseAPI()
+    try {
+      if (!tess.init(root(context).absolutePath, LANGUAGES)) {
+        throw IllegalStateException("Tesseract init failed for $LANGUAGES in ${root(context)}")
+      }
+      tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
+      tess.setImage(file)
+      return tess.getUTF8Text() ?: ""
+    } finally {
+      tess.recycle()
+    }
+  }
+}

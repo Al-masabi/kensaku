@@ -12,8 +12,9 @@ Tauri 2 للجوال وإعادة استخدام الكود الحالي (لا �
 
 - **البحث والفهرسة ومستخرجات الملفات** (PDF، Office، EPUB، ODF، RTF، البريد،
   النصوص والأكواد) تنتقل كما هي — كود Rust خالص.
-- **OCR يعمل بالكامل على الجهاز**: ONNX Runtime مدمج (arm64) مع PP-OCRv6،
-  وحزم اختيارية، بما فيها OCR للعربية.
+- **OCR يعمل بالكامل على الجهاز**: ONNX Runtime مدمج (arm64) مع PP-OCRv6
+  للنص اللاتيني، و**Tesseract4Android مدمج للعربية** (`ara+eng`، بيانات اللغة
+  داخل الـAPK) — اختير بقياس: متوسط خطأ 0.16 مقابل 0.40 لـPP-OCRv5.
 - **واجهة باللمس** للهواتف (ليست نافذة سطح مكتب مصغّرة)، مع دعم **RTL** للعربية،
   وبحث عربي، وOCR عربي.
 - **إذن التخزين**: نافذة أول تشغيل تطلب «الوصول لجميع الملفات» (مناسب
@@ -142,10 +143,10 @@ Legend: ✅ **Port as-is** · 🔧 **Adapt** (how) · ⛔ **Impossible on Androi
 |---|---|---|---|
 | 34 | PP-OCRv6 tiny (det+rec+dict) via vendored `paddleocr_rs_onnx` + `ort` | 🔧 Adapt | Ships inside the APK: `libonnxruntime.so` (arm64) in `jniLibs`, `ort` `load-dynamic` loads it; model packs (~15 MB) download once in setup, exactly like desktop. On-device, offline afterwards |
 | 35 | Indra engine (higher-quality pack, ~27 MB, `rec` + `rec_cjk`) | 🔧 Adapt | Same mechanism as #34; downloadable pack |
-| 36 | Tesseract fallback + `eng.traineddata` picker | 🔧 Adapt | The Tesseract **binary** is gone, but Tesseract-as-a-library is possible: **Tesseract4Android** (embedded AAR + `ara.traineddata`). **Engine decision UNDECIDED** (user rejected the 2026-12-22 spike verdict): before Phase 4 a bake-off compares PP-OCRv5 vs **Tesseract (ara+eng)** on the same fixtures + real-looking screenshots and picks **by the numbers** (see §5 1b). Tesseract4Android remains a live candidate, not just a contingency. The desktop Tesseract option stays on desktop |
+| 36 | Tesseract fallback + `eng.traineddata` picker | 🔧 Adapt | The Tesseract **binary** is gone from Android; Tesseract **as a library** is how a phone reads Arabic. **Tesseract4Android 4.9.0** (`cz.adaptech.tesseract4android`, Tesseract 5.5.1 + Leptonica 1.85, JitPack) is a Gradle dependency of the overlay app and is reached from Rust through the `kensaku-mob` plugin (`TessOcr.kt`: `tessStatus` / `tessPrepare` / `tessOcr`), so `tesseract_ocr()` in the image extractor calls it instead of spawning a program. Language data (`ara` + `eng` from `tessdata_fast`, ~3.3 MB) is bundled as APK assets by `tools/android-prepare.mjs` and copied to `<filesDir>/tesseract/tessdata` on first use — the phone works offline; a runtime download only covers a build without the assets. Desktop keeps the system binary |
 | 37 | OCR image preprocessing (deskew, order, imageops in `ocr_indra/`) | ✅ Port as-is | Pure Rust |
 | 38 | OCR for screenshots & images indexed into content (toggle + re-scan on change) | ✅ Port as-is | Pure Rust orchestration |
-| 39 | **Arabic OCR** (new) | 🔧 Adapt | Concrete models: `arabic_PP-OCRv5_mobile_rec` (**7.6 MB**, 81.27% avg accuracy — better than `arabic_PP-OCRv3_mobile_rec` at 17.3 MB / 73.55%) with the language-agnostic PP-OCR det model; ONNX conversions exist via RapidOCR. Known RTL pitfalls the **Phase 1b spike** must measure: Paddle's Arabic dict reverses output strings (post-process must restore logical order), line visual→logical bidi reordering, Arabic-Indic digits ٠–٩ (v4 dict lacks ٠; v5 is fine), Latin words embedded in Arabic lines. **Decision gate UNDECIDED (user decision 2026-12-22: the spike verdict was rejected — 4/5 samples had 40–75% CER including clean text).** Before Phase 4: (a) root-cause why clean lines get cut off / over-fragmented; (b) compare **PP-OCRv5 vs Tesseract (ara+eng)** on the same fixtures **plus real-looking screenshots**; (c) **choose the engine by the numbers** (CER table + RTL order + speed). Measured so far (data only, not a verdict): inline Latin skipped by the Arabic rec model, Arabic-Indic digits partial, heavy-noise scans weak — mitigations 1–5 in §5 1b may apply |
+| 39 | **Arabic OCR** (new) | 🔧 Adapt | **Decided 2026-12-22 by the bake-off** (§5 «Pre-Phase-4 engine bake-off»): Arabic = **Tesseract `ara+eng`**, mean CER **0.16** against PP-OCRv5's **0.40**, 226 vs 1322 ms/MP, both correct on RTL order. On Android that engine is the embedded library in row 36, and it is the default OCR engine of a fresh Android install (`default_ocr_engine`); the Settings/Setup engine choice offers it again on phones. The PP-OCRv5 Arabic recognizer ships no pack: it stays available only through the Latin path it already serves (inline Latin skipped, Arabic-Indic digits partial, heavy-noise scans weak). The verdict rests on 7 synthetic fixtures — **real phone photos are still unmeasured** |
 | 40 | Screenshot-burst comparison using OCR line overlap | ✅ Port as-is | Pure Rust |
 
 ### 2.5 Indexing, scanning, background work (battery limits — required)
@@ -440,6 +441,23 @@ Done:
 3. **Doctor** reports the new state without new code: the "OCR engine" check
    stops saying *ONNX Runtime could not be loaded* and instead names the next
    missing piece (the PP-OCR pack), which is what the Settings button downloads.
+4. **Arabic: Tesseract4Android inside the APK** — `cz.adaptech.tesseract4android:4.9.0`
+   (Tesseract 5.5.1 + Leptonica 1.85, from JitPack; `tools/android-prepare.mjs`
+   adds the repository and bundles `ara` + `eng` from `tessdata_fast` as APK
+   assets). The Rust image extractor keeps one `tesseract_ocr()` shape: on
+   Android it calls the `kensaku-mob` plugin (`TessOcr.kt`: `tessStatus`,
+   `tessPrepare`, `tessOcr`) instead of spawning a program, and
+   `ocr_status()`/`download_ocr_language` report and install the language data
+   from Settings. `std::env::temp_dir()` is `/data/local/tmp` on Android (not
+   writable), so scanned PDF pages get their scratch PNG under the app's own
+   config dir. Android's default engine is Tesseract
+   (`default_ocr_engine`), and the engine choice is offered on phones again
+   (Tesseract was hidden while it could not exist there). `android.yml` checks
+   the JitPack artifact before the long build, requires `libtesseract.so`,
+   `libleptonica.so` and `assets/tessdata/ara.traineddata` inside the release
+   APK, and `emulator-index` now ends by pushing one Arabic image and failing
+   unless the bridge logs a read (Rust → Kotlin → Tesseract) and the words come
+   back in a search.
 
 Not done / not verified:
 
@@ -450,14 +468,15 @@ Not done / not verified:
 - **The pack download 10–20 MB over the phone's connection is untested**; the
   downloader uses the same TLS path as the model packs (webpki-roots on
   Android), which round 2 of phone testing exercised for the models only.
-- **Arabic needs Tesseract4Android, which is not implemented yet.** The
-  bake-off (run #76) measured Tesseract at mean CER 0.16 against PP-OCRv5's
-  0.40, so the pack-based engine is *not* the Arabic path. The app currently
-  reaches Tesseract through its command-line binary, which does not exist on
-  Android; the next step is the embedded library (`cz.adaptech.tesseract4android`)
-  behind the `mob` Kotlin plugin, so `ocr::tesseract_usable()` and the image
-  extractor can call it. Until then the phone can only OCR through the PP-OCR
-  pack, which the numbers above say is not good enough for Arabic.
+- **Arabic quality on real photos is unmeasured.** The embedded engine runs on
+  the emulator against one clean render; the verdict's numbers come from seven
+  synthetic fixtures. Real phone photos, rotated pages, and photographs in low
+  light are the next measurement — with the phone in hand, not in CI.
+- **No script routing yet.** The engine reads one image with one engine
+  (`ara+eng` on the Tesseract path), so a Latin-only screenshot goes through
+  the same engine; PP-OCR stays the better choice for those and is still
+  selectable. Per-image routing (Latin → PP-OCR, Arabic → Tesseract) is not
+  implemented.
 - Indra OCR pack: the same runtime path, but its pack is large and its quality
   on Arabic is unmeasured; not wired to a default.
 - Thumbnails for scanned pages still come from the existing preview path; no
@@ -560,7 +579,7 @@ sideload identity.
 | **1b. Arabic OCR spike (early — per approval #6)** | CI job: download `arabic_PP-OCRv5_mobile_rec` (+v3) ONNX and run them on rendered Arabic sample images with known ground truth — clean renders and degraded scans; measure CER **and** right-to-left correctness (character logical order after the Paddle arabic-dict reversal, line visual→logical bidi order, Arabic-Indic digits ٠–٩, Latin embedded in Arabic lines) | **Decision made 2026-12-22 by the pre-Phase-4 bake-off (run #76): Arabic engine = Tesseract (ara+eng)**, mean CER 0.16 vs PP-OCRv5 0.40, 6x faster and 2x smaller; PP-OCR keeps the Latin path it already serves. On Android that means Tesseract4Android, reached from Rust through the `mob` plugin — see §5 "Phase 4 progress" |
 | **2. Core on mobile** | Data dir via app paths, config, single-Activity window, storage permission flow in setup, desktop-only crates gated (`tray-icon`, `global-shortcut`, `auto-launch`, `interprocess`, `open`, updater) | App launches on emulator; setup flow reachable; workflows green; desktop green. **As-built (2026-12-22):** `ci/android/overlay/…/mob/StoragePlugin.kt` + `src-tauri/src/mob.rs` (`kensaku-mob` plugin) expose `storage_status` / `request_storage` (All Files Access screen on API ≥ 30, app-settings on ≤ 29) and `pick_folder_native` (Kotlin picker → **real filesystem path**, `content://` never reaches the walker); manifest permissions patched by `tools/android-prepare.mjs` (MANAGE_EXTERNAL_STORAGE + legacy flag, idempotent). Data dir on Android = the app's internal storage, `/data/data/com.gochi.kensaku/files/kensaku`; an existing `Android/data/com.gochi.kensaku/files/kensaku` from an older build stays in use where file locks work there, otherwise its config is copied over and the index is rebuilt (`KENSAKU_DATA_DIR` + portable marker still win; shown in Doctor). `StorageScope` banner in SetupModal step 0 + Settings ▸ Indexing. The three phone notes (safe-area insets, desktop chrome hidden, folder picker) implemented. **Permission flow + picker = untested on device**. **Phone-test round 2 (2026-12-22):** (a) TLS downloads fixed — ureq `native-certs` builds an empty root store on Android (rustls-native-certs has no Android CA store); Android now verifies with webpki-roots while desktop keeps the OS store (`Cargo.toml` target-conditional feature; applies to all downloads, SHA-256 checks kept). hf-mirror.com is only a **fallback mirror** after huggingface.co (for regions where HF is blocked); the surfaced error named the mirror because it was the last attempt. (b) A failed OCR download no longer blocks setup — explicit "Skip OCR". (c) Tesseract hidden on Android (no native binary). (d) `FolderPickerActivity` (File-based) is the primary picker — storage root + Download selectable, SAF kept as fallback when storage is unreadable. |
 | **3. Indexing + extraction** | Walker/arena/SQLite/Tantivy up on Android; all pure-Rust extractors (PDF, Office, EPUB/ODT/ODF, RTF, email, parquet, delimited, markdown, text/code); incremental + watcher + WorkManager/foreground service; battery pacing via BatteryManager; crawl modes | Workflows green; **tests** (Rust unit + fixture extraction on host) pass; on-device indexing *documented as untested* unless a device run happens |
-| **4. OCR on-device** | `libonnxruntime.so` arm64 in `jniLibs`, `ort` load path, PP-OCRv6 packs, Indra pack, scanned-PDF OCR, thumbnails; Arabic rec pack per the 1b verdict (or Tesseract4Android contingency); graceful degradation when runtime missing | Workflows green (APK contains the .so); OCR engine self-checks in `Doctor`; device behavior listed as untested pending hardware. **As-built (2026-12-22):** the runtime ships as the `onnxruntime-android:1.31.0` Gradle dependency, `ocr.rs` finds it through `/proc/self/maps` with a `dlopen`-by-soname fallback (unit-tested parser), `android.yml` verifies the artifact before the long build and the `.so` inside the APK after it. Packs, device quality and the Arabic model choice remain open — see "Phase 4 progress" |
+| **4. OCR on-device** | `libonnxruntime.so` arm64 in `jniLibs`, `ort` load path, PP-OCRv6 packs, Indra pack, scanned-PDF OCR, thumbnails; Arabic rec pack per the 1b verdict (or Tesseract4Android contingency); graceful degradation when runtime missing | Workflows green (APK contains the .so); OCR engine self-checks in `Doctor`; device behavior listed as untested pending hardware. **As-built (2026-12-22):** the runtime ships as the `onnxruntime-android:1.31.0` Gradle dependency, `ocr.rs` finds it through `/proc/self/maps` with a `dlopen`-by-soname fallback (unit-tested parser), `android.yml` verifies the artifact before the long build and the `.so` inside the APK after it. Packs and device quality remain open — see "Phase 4 progress". **Arabic on-device (2026-12-22):** Tesseract4Android 4.9.0 embedded behind the `mob` plugin, `ara`+`eng` bundled as APK assets, Android default engine = Tesseract, engine choice restored on phones; the emulator job reads one Arabic image and searches its words |
 | **5. Touch-first UI** | Phone layouts, bottom sheets, touch targets, list/grid, previews, details, home, chips/facets with touch include/exclude, themes, safe areas, back gestures, keyboard parity | `bun run test` (vitest) green incl. new RTL-safe component tests; workflows green |
 | **6. Tile + widget + shortcuts** | Kotlin: two TileServices (Open Kensaku / Pause-Resume indexing), search-bar-shaped button widget (opens app keyboard-focused), static/dynamic shortcuts; replaces tray/hotkey in the settings UI | Workflows green (manifest merges); components smoke-tested via Android lint/unit where possible |
 | **7. Agents** | Local HTTP/MCP server toggle (127.0.0.1, token, off by default), settings panel; CLI/stdio sections hidden on Android | Workflows green; HTTP surface covered by Rust tests (existing `agent` tests run on host) |

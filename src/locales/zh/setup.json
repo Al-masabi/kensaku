@@ -77,6 +77,7 @@
     "title": "读取图片中的文字",
     "lead": "截图、扫描件和照片也能被搜索。请选择一个引擎。",
     "tesseractNote": "快速、纯 ASCII 文本；无需下载。后备引擎。",
+    "tesseractNoteAndroid": "已内置于应用，无需下载：可识别阿拉伯语和英语。",
     "ppocrNote": "推荐。约 6 MB，密集界面截图识别率最高，批量吞吐最快。",
     "indraNote": "约 27 MB，支持 80 多种语言、旋转/倾斜扫描；识别率相当，稍慢。",
     "notInstalled": "未安装",

@@ -310,6 +310,7 @@
     "engineDescription": "选择一个。它们都能读取图片，属于互斥选项。",
     "engineAria": "OCR 引擎",
     "tesseractOption": "Tesseract（纯 ASCII，需单独安装）",
+    "tesseractOptionAndroid": "Tesseract（内置：阿拉伯语 + 英语）",
     "ppocrOption": "PP-OCRv6（推荐 · 密集界面、快速）",
     "indraOption": "Indra OCR（多语言、旋转扫描）",
     "pack": "{{name}} 模型包",

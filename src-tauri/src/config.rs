@@ -252,10 +252,23 @@ fn default_true() -> bool {
     true
 }
 
-/// PP-OCR ships with every installer and is verified at runtime; where it
-/// cannot run (Intel Macs) the engine selection falls back to Tesseract.
+/// Desktop: PP-OCR ships with every installer and is verified at runtime;
+/// where it cannot run (Intel Macs) the engine selection falls back to
+/// Tesseract.
+///
+/// Android: Tesseract is embedded (Tesseract4Android), and the pre-Phase-4
+/// bake-off measured it at mean CER 0.16 against PP-OCRv5's 0.40 on Arabic —
+/// which is what a phone indexes — so a fresh install starts there. The
+/// PP-OCR pack stays selectable for Latin screenshots (ANDROID_PLAN.md §5).
 fn default_ocr_engine() -> String {
-    "accurate".to_string()
+    #[cfg(target_os = "android")]
+    {
+        "tesseract".to_string()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        "accurate".to_string()
+    }
 }
 
 fn default_app_mode() -> String {

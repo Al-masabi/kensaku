@@ -125,6 +125,16 @@ dependencies {
     // version the desktop bundles ship). src-tauri/src/ocr.rs finds it through
     // /proc/self/maps and falls back to dlopen by soname.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
+    // Arabic OCR on the device (ANDROID_PLAN.md §5 phase 4): the pre-Phase-4
+    // bake-off measured Tesseract (ara+eng) at mean CER 0.16 against PP-OCRv5's
+    // 0.40, and there is no `tesseract` binary to run on Android, so the
+    // library ships inside the APK: Tesseract 5.5.1 + Leptonica 1.85 for
+    // arm64-v8a, x86_64, armeabi-v7a and x86. Standard build, not `-openmp`:
+    // the indexer already extracts several files in parallel and TessBaseAPI
+    // is not thread-safe. JitPack is added to the generated root build by
+    // tools/android-prepare.mjs; the language data is downloaded on first use
+    // by com.gochi.kensaku.mob.TessOcr.
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

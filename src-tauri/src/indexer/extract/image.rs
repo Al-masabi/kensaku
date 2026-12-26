@@ -1,9 +1,16 @@
+// Android has no `tesseract` binary: the engine is a library inside the APK
+// reached through the mobile plugin, so the desktop command-line plumbing
+// below is unused there. Keeping one file, the Android build allows it.
+#![cfg_attr(target_os = "android", allow(dead_code))]
+
 use image::{DynamicImage, ImageReader, Limits};
 use serde::Serialize;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(not(target_os = "android"))]
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -339,6 +346,7 @@ pub fn tesseract_available() -> bool {
 }
 
 /// Inspects the tesseract binary and its language data. Never panics.
+#[cfg(not(target_os = "android"))]
 pub fn ocr_status() -> OcrStatus {
     // A status check is also the "re-check" button: pick up a Tesseract the
     // user just installed.
@@ -388,15 +396,63 @@ pub fn ocr_status() -> OcrStatus {
     build_status(engine_present, languages, dir, error)
 }
 
+/// Android: reports the embedded Tesseract (Tesseract4Android) and whether its
+/// language data has been fetched yet.
+///
+/// `engine_present` stays true — the library is inside the APK — while
+/// `available` waits for the data (`ara`/`eng` from `tessdata_fast`), which is
+/// what Settings' install button downloads.
+#[cfg(target_os = "android")]
+pub fn ocr_status() -> OcrStatus {
+    use serde_json::Value;
+
+    reset_tesseract_probe();
+    match crate::mob::tess_status() {
+        Ok(status) => {
+            let ready = status
+                .get("ready")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let dir = status
+                .get("dataPath")
+                .and_then(Value::as_str)
+                .map(|path| PathBuf::from(path).join("tessdata"))
+                .unwrap_or_else(tessdata_dir);
+            let languages = if ready {
+                vec!["ara".to_string(), "eng".to_string()]
+            } else {
+                Vec::new()
+            };
+            let error = status
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            build_status(true, languages, dir, error)
+        }
+        // The plugin is not up yet (very early startup): the library is still
+        // in the APK, so the engine exists and only the data state is unknown.
+        Err(e) => build_status(true, Vec::new(), tessdata_dir(), Some(e)),
+    }
+}
+
 /// Downloads `eng.traineddata` into [`tessdata_dir`] and returns its path.
 ///
 /// An existing file larger than 1 MB is reused. The download is written to a
 /// `.part` file and renamed into place only after it passes a size sanity
 /// check, so a failed attempt never leaves a corrupt language file behind.
+#[cfg(not(target_os = "android"))]
 pub fn download_eng_tessdata() -> Result<PathBuf, String> {
     download_eng_tessdata_to(&tessdata_dir())
 }
 
+/// Android: fetches the embedded Tesseract's `ara` + `eng` language data and
+/// returns the tessdata directory.
+#[cfg(target_os = "android")]
+pub fn download_eng_tessdata() -> Result<PathBuf, String> {
+    crate::mob::tess_prepare()
+}
+
+#[cfg(not(target_os = "android"))]
 fn download_eng_tessdata_to(dir: &Path) -> Result<PathBuf, String> {
     const URL: &str = "https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata";
     const MIN_BYTES: u64 = 1_000_000;
@@ -503,6 +559,7 @@ pub fn tesseract_usable() -> bool {
 
 /// True when Tesseract runs *and* has at least one language to read with.
 /// A binary without language data starts fine and then fails on every image.
+#[cfg(not(target_os = "android"))]
 fn tesseract_has_language() -> bool {
     let mut list = tesseract_command();
     list.arg("--list-langs");
@@ -529,6 +586,16 @@ fn tesseract_has_language() -> bool {
             false
         }
     }
+}
+
+/// Android: Tesseract is a library inside the APK (Tesseract4Android), so there
+/// is no binary to probe and no `--list-langs` to ask. Its `ara`/`eng` language
+/// data downloads on first use; if that fails the OCR call itself reports it
+/// (see [`tesseract_ocr`]). Asking the plugin here would also block the first
+/// engine-selection call on a download or on the plugin being up yet.
+#[cfg(target_os = "android")]
+fn tesseract_has_language() -> bool {
+    true
 }
 
 /// Forgets the cached Tesseract probe (Settings "re-check", config changes).
@@ -576,17 +643,37 @@ pub fn ocr_image(path: &Path) -> crate::ocr::OcrOutcome {
     }
 }
 
+/// Where Tesseract's scratch PNG goes.
+///
+/// Desktop uses the OS temp dir. Android's `std::env::temp_dir()` is
+/// `/data/local/tmp`, which the app may not write, so decoded pages (scanned
+/// PDFs) get a file under the app's own config dir instead.
+fn ocr_scratch_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        crate::config::KensakuConfig::config_dir().join("tmp")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        std::env::temp_dir()
+    }
+}
+
 /// Reads text from a decoded image (a scanned PDF page).
 pub fn ocr_decoded_image(image: &DynamicImage) -> crate::ocr::OcrOutcome {
     use crate::ocr::{ACCURATE, INDRA, OcrOutcome, TESSERACT};
 
     let via_tesseract = |image: &DynamicImage| {
         // Tesseract needs a file. A unique temp PNG, removed right after.
-        let tmp = std::env::temp_dir().join(format!(
+        let dir = ocr_scratch_dir();
+        let tmp = dir.join(format!(
             "kensaku-ocr-{}-{}.png",
             std::process::id(),
             THUMB_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
         ));
+        if std::fs::create_dir_all(&dir).is_err() {
+            return OcrOutcome::Unavailable;
+        }
         if image
             .save_with_format(&tmp, image::ImageFormat::Png)
             .is_err()
@@ -630,6 +717,7 @@ pub fn extract_image_ocr(path: &Path) -> Option<String> {
 /// listed in Settings. The configured languages come from config; whatever
 /// they name has to exist in `--list-langs`, otherwise Tesseract fails the
 /// whole run.
+#[cfg(not(target_os = "android"))]
 fn tesseract_lang_arg() -> Option<String> {
     let available = installed_tesseract_languages();
 
@@ -661,7 +749,8 @@ fn tesseract_lang_arg() -> Option<String> {
     Some(chosen.join("+"))
 }
 
-/// Runs Tesseract on an image file.
+/// Runs Tesseract on an image file (desktop: the command-line binary).
+#[cfg(not(target_os = "android"))]
 fn tesseract_ocr(path: &Path) -> crate::ocr::OcrOutcome {
     use crate::ocr::OcrOutcome;
     // Try tesseract (available on Linux and macOS with Homebrew).
@@ -741,6 +830,39 @@ fn tesseract_ocr(path: &Path) -> crate::ocr::OcrOutcome {
         OcrOutcome::NoText
     } else {
         OcrOutcome::Text(text)
+    }
+}
+
+/// Runs Tesseract on an image file (Android: the embedded library).
+///
+/// There is no `tesseract` binary on Android, so the work goes through the
+/// `kensaku-mob` plugin to Tesseract4Android (`cz.adaptech.tesseract4android`,
+/// Tesseract 5.5.1 inside the APK). That call also downloads the `ara`/`eng`
+/// language data on first use, and reads the file by path — which is why
+/// [`ocr_decoded_image`] writes its scratch PNG somewhere the plugin can open.
+#[cfg(target_os = "android")]
+fn tesseract_ocr(path: &Path) -> crate::ocr::OcrOutcome {
+    use crate::ocr::OcrOutcome;
+
+    let Some(path_str) = path.to_str() else {
+        return OcrOutcome::NoText;
+    };
+    match crate::mob::ocr_text(path_str) {
+        Ok(text) if text.trim().is_empty() => OcrOutcome::NoText,
+        Ok(text) => {
+            eprintln!(
+                "[Kensaku OCR] tesseract4android read {} chars",
+                text.chars().count()
+            );
+            OcrOutcome::Text(text)
+        }
+        // Offline on the first download, the plugin not up yet, or the image
+        // unreadable: not final, so the file is retried later.
+        Err(e) => {
+            eprintln!("[Kensaku OCR] tesseract4android failed: {e}");
+            reset_tesseract_probe();
+            OcrOutcome::Unavailable
+        }
     }
 }
 

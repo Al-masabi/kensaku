@@ -234,3 +234,35 @@ report notice "Changes while the app was closed" "$LOG"
 snap "after closed changes"
 [ -z "$BAD" ] || fail "a change made while the app was closed was missed:
 $LOG"
+
+# Phase 4: Arabic OCR happens in the embedded Tesseract (Tesseract4Android),
+# because there is no `tesseract` binary on Android and the bake-off measured
+# Tesseract at mean CER 0.16 against PP-OCRv5's 0.40 (ANDROID_PLAN.md §5).
+# Everything above runs with OCR off, so this last step switches the watched
+# folder to Pictures, turns OCR on, and pushes one clean Arabic image: the
+# bridge (Rust → Kotlin plugin → Tesseract) must log a read, and the words it
+# read must be searchable — that is the whole point of the phase.
+STEP="Tesseract4Android reads Arabic on the device"
+adb shell mkdir -p /sdcard/Pictures
+adb push tools/arabic-ocr-spike/fixtures/clean_simple.png /sdcard/Pictures/arabic-check.png >/dev/null ||
+  fail "cannot push the Arabic OCR fixture"
+sed 's#"ocr_enabled": false#"ocr_enabled": true#; s#/storage/emulated/0/Download#/storage/emulated/0/Pictures#' \
+  "$TMP/config.json" > "$TMP/config-tess.json"
+adb shell am force-stop "$PKG"
+put_data "$TMP/config-tess.json" config.json || fail "cannot seed the OCR config: $PUT_DATA_ERROR"
+launch
+wait_log 'boot: background scan finished' 240 || fail "the scan with OCR on did not finish"
+wait_log 'tesseract4android read' 180 || {
+  OCRLOG="$(since | grep -E 'Kensaku OCR|TessOcr|KensakuOcr|tesseract' | tail -n 12)"
+  fail "the embedded Tesseract never read the image (Rust → Kotlin plugin → Tesseract):
+$OCRLOG"
+}
+report notice "Tesseract4Android on the emulator" \
+  "$(since | grep -E 'tesseract4android read|KensakuOcr|Kensaku OCR' | cut -c1-220)"
+LOG=""
+expect كينساكو arabic-check.png 90 ||
+  fail "the Arabic text read from the image is not searchable:
+$LOG
+$(since | grep -E 'tesseract|Kensaku OCR' | tail -n 6)"
+report notice "Arabic OCR search" "$LOG"
+snap "arabic ocr"

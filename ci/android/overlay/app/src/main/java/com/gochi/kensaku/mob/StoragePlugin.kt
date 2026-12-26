@@ -45,6 +45,13 @@ class StoragePlugin(private val firstActivity: Activity) : Plugin(firstActivity)
   private val activity: Activity
     get() = PluginManager.activity ?: firstActivity
 
+  /**
+   * One worker thread for OCR: TessBaseAPI is not thread-safe, and a download
+   * or a recognition must never block the UI thread.
+   */
+  private val ocrWorker: java.util.concurrent.ExecutorService =
+    java.util.concurrent.Executors.newSingleThreadExecutor()
+
   private fun storageStatus(): JSObject {
     val res = JSObject()
     val sdk = Build.VERSION.SDK_INT
@@ -255,6 +262,66 @@ class StoragePlugin(private val firstActivity: Activity) : Plugin(firstActivity)
       }
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "showInFolder failed")
+    }
+  }
+
+  /**
+   * Embedded Tesseract (Arabic OCR) status: whether `ara`/`eng` language data
+   * is on disk, and the directory TessBaseAPI is initialised with.
+   */
+  @Command
+  fun tessStatus(invoke: Invoke) {
+    ocrWorker.execute {
+      val status = TessOcr.status(activity)
+      val res = JSObject()
+      res.put("ready", status.ready)
+      res.put("dataPath", status.dataPath)
+      res.put("languages", "ara+eng")
+      status.error?.let { res.put("error", it) }
+      invoke.resolve(res)
+    }
+  }
+
+  /**
+   * Downloads the Tesseract language data without reading anything: Settings'
+   * install button (`download_ocr_language`), so a user can prepare the engine
+   * before the first Arabic image instead of during a scan.
+   */
+  @Command
+  fun tessPrepare(invoke: Invoke) {
+    ocrWorker.execute {
+      val error = TessOcr.ensure(activity)
+      if (error != null) {
+        invoke.reject(error)
+        return@execute
+      }
+      val res = JSObject()
+      res.put("dataPath", TessOcr.root(activity).absolutePath)
+      invoke.resolve(res)
+    }
+  }
+
+  /**
+   * Reads one image with the embedded Tesseract, downloading the language data
+   * on first use (ara ≈ 1.4 MB, eng ≈ 1.9 MB). Runs on a worker thread: the
+   * Rust indexer waits on the answer, and the UI must not.
+   */
+  @Command
+  fun tessOcr(invoke: Invoke) {
+    val path = invoke.getArgs().optString("path", "")
+    ocrWorker.execute {
+      val downloadError = TessOcr.ensure(activity)
+      if (downloadError != null) {
+        invoke.reject(downloadError)
+        return@execute
+      }
+      try {
+        val res = JSObject()
+        res.put("text", TessOcr.read(activity, path))
+        invoke.resolve(res)
+      } catch (ex: Exception) {
+        invoke.reject(ex.message ?: "OCR failed")
+      }
     }
   }
 

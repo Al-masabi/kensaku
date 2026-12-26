@@ -53,6 +53,13 @@ impl StorageStatus {
     }
 }
 
+/// The app handle, kept for code that runs off the UI thread.
+///
+/// The OCR path is reached from indexer threads, which have no `AppHandle` to
+/// hand: the plugin setup stores one here once (Android only).
+#[cfg(target_os = "android")]
+static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
 /// Handle to the Kotlin `StoragePlugin` (Android only).
 #[cfg(target_os = "android")]
 pub struct Mob<R: Runtime>(tauri::plugin::PluginHandle<R>);
@@ -120,6 +127,69 @@ pub fn show_in_folder(app: &tauri::AppHandle, path: &str) -> Result<(), String> 
     let mob = tauri::Manager::state::<Mob<tauri::Wry>>(app);
     mob.call_with("showInFolder", serde_json::json!({ "path": path }))
         .map(|_| ())
+}
+
+/// Keeps the app handle, so code on indexer threads can reach the plugin.
+///
+/// Called once from the app's setup: the plugin's own setup is generic over the
+/// runtime, and the OCR bridge works with the concrete `Wry` handle.
+#[cfg(target_os = "android")]
+pub fn remember_app(app: &tauri::AppHandle) {
+    let _ = APP_HANDLE.set(app.clone());
+}
+
+/// Status of the embedded Tesseract and its language data (Android only).
+///
+/// `ready` is false until `ara`/`eng` traineddata are on disk; the download
+/// happens on the first [`ocr_text`] call.
+#[cfg(target_os = "android")]
+pub fn tess_status() -> Result<serde_json::Value, String> {
+    let app = APP_HANDLE
+        .get()
+        .cloned()
+        .ok_or_else(|| "the Android plugin is not ready yet".to_string())?;
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(&app);
+    mob.call("tessStatus")
+}
+
+/// Reads text from one image with the embedded Tesseract (Android only).
+///
+/// The first call downloads the Arabic and English language data; the error
+/// then says "download failed for …", which callers report as *retry later*
+/// rather than "no text in this image".
+#[cfg(target_os = "android")]
+pub fn ocr_text(path: &str) -> Result<String, String> {
+    let app = APP_HANDLE
+        .get()
+        .cloned()
+        .ok_or_else(|| "the Android plugin is not ready yet".to_string())?;
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(&app);
+    let value = mob.call_with("tessOcr", serde_json::json!({ "path": path }))?;
+    Ok(value
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string())
+}
+
+/// Downloads the embedded Tesseract's `ara`/`eng` language data if needed and
+/// returns the tessdata directory (Android only).
+///
+/// Settings' "download" button calls this through `download_ocr_language`;
+/// OCR itself also calls it implicitly on the first image.
+#[cfg(target_os = "android")]
+pub fn tess_prepare() -> Result<std::path::PathBuf, String> {
+    let app = APP_HANDLE
+        .get()
+        .cloned()
+        .ok_or_else(|| "the Android plugin is not ready yet".to_string())?;
+    let mob = tauri::Manager::state::<Mob<tauri::Wry>>(&app);
+    let value = mob.call("tessPrepare")?;
+    let dir = value
+        .get("dataPath")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "the OCR plugin returned no data path".to_string())?;
+    Ok(std::path::PathBuf::from(dir).join("tessdata"))
 }
 
 /// Matches the native shell (loading screen background, system-bar icons) to

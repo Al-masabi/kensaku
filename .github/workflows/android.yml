@@ -137,6 +137,33 @@ jobs:
             echo "::warning::Maven Central answered $CODE for the ONNX Runtime AAR; leaving resolution to Gradle."
           fi
 
+      # Same idea for Tesseract4Android (Arabic OCR, ANDROID_PLAN.md §5 phase 4):
+      # it comes from JitPack, which builds on demand, so a first request can be
+      # slow and a missing tag answers 404 after a while. Asking now warms the
+      # cache and turns a 35-minute build failure into a readable one.
+      - name: Verify the Tesseract4Android artifact exists
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*tesseract4android:\([0-9.]*\)".*/\1/p' ci/android/overlay/app/build.gradle.kts | head -n 1)"
+          test -n "$VERSION"
+          URL="https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/$VERSION/tesseract4android-$VERSION.aar"
+          for pause in 0 20 60 120 180 240; do
+            [ "$pause" -gt 0 ] && sleep "$pause"
+            CODE="$(curl -sSL -o /dev/null -w '%{http_code}' -I "$URL" || true)"
+            echo "tesseract4android $VERSION: HTTP $CODE"
+            [ "$CODE" = "200" ] && break
+            [ "$CODE" = "404" ] && break
+          done
+          if [ "$CODE" = "404" ]; then
+            echo "::error title=Tesseract4Android artifact missing::JitPack answered 404 for $URL. Pin an existing tag (cz.adaptech.tesseract4android) in ci/android/overlay/app/build.gradle.kts (ANDROID_PLAN.md §5 phase 4)."
+            exit 1
+          fi
+          if [ "$CODE" = "200" ]; then
+            echo "::notice::Tesseract4Android $VERSION is available on JitPack"
+          else
+            echo "::warning::JitPack answered $CODE for the Tesseract4Android AAR; leaving resolution to Gradle."
+          fi
+
       - name: Prepare Android project
         run: node tools/android-prepare.mjs
 
@@ -194,6 +221,23 @@ jobs:
             echo "::error title=OCR runtime too small::libonnxruntime.so is $SIZE bytes in $RELEASE_APK; a real ONNX Runtime build is several megabytes."
             exit 1
           fi
+          # Tesseract4Android (Arabic OCR, ANDROID_PLAN.md §5 phase 4): the
+          # library's own binaries plus the language data the app needs before
+          # it can read a single Arabic image.
+          printf '%s\n' "$LISTING" | grep -E 'lib/arm64-v8a/lib(tesseract|leptonica)\.so' | tee /dev/stderr
+          for lib in libtesseract libleptonica; do
+            SIZE="$(printf '%s\n' "$LISTING" | awk -v want="lib/arm64-v8a/$lib.so" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
+            if [ -z "$SIZE" ] || [ "$SIZE" -lt 200000 ]; then
+              echo "::error title=$lib.so missing::The release APK has no usable lib/arm64-v8a/$lib.so, so Arabic OCR cannot run on the phone. Check the tesseract4android dependency in ci/android/overlay/app/build.gradle.kts and the JitPack repository added by tools/android-prepare.mjs."
+              exit 1
+            fi
+            printf 'TESS_%s=%s\n' "$lib" "$SIZE" >> "$GITHUB_ENV"
+          done
+          ARABIC_DATA="$(printf '%s\n' "$LISTING" | awk -v want="assets/tessdata/ara.traineddata" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
+          if [ -z "$ARABIC_DATA" ] || [ "$ARABIC_DATA" -lt 1000000 ]; then
+            echo "::error title=ara.traineddata missing::The APK carries no assets/tessdata/ara.traineddata (or it is truncated), so the first Arabic image would need a download. tools/android-prepare.mjs bundles it from tessdata_fast."
+            exit 1
+          fi
           # ONNX Runtime links the shared C++ runtime; tools/android-prepare.mjs
           # stages the NDK's libc++_shared.so beside it.
           CXX_ARM64="$(printf '%s\n' "$LISTING" | awk '/lib\/arm64-v8a\/libc\+\+_shared\.so/ {print $1}' | head -n 1)"
@@ -206,6 +250,10 @@ jobs:
             echo "- lib/arm64-v8a/libonnxruntime.so: $SIZE bytes"
             echo "- lib/arm64-v8a/libc++_shared.so: $CXX_ARM64 bytes"
             echo "- lib/x86_64/libonnxruntime.so: $(printf '%s\n' "$LISTING" | awk '/lib\/x86_64\/libonnxruntime\.so/ {print $1}' | head -n 1) bytes"
+            echo "- lib/arm64-v8a/libtesseract.so: $TESS_libtesseract bytes"
+            echo "- lib/arm64-v8a/libleptonica.so: $TESS_libleptonica bytes"
+            echo "- assets/tessdata/ara.traineddata: $ARABIC_DATA bytes"
+            echo "- APK size: $(stat -c%s "$RELEASE_APK") bytes"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Compare APK signing certificates
