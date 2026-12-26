@@ -511,6 +511,11 @@ Done:
    configuration (packaging logos, Chinese labels, half of it upside down) and
    the monitor yields «5250» only — a photo whose subject is not text stays
    unsearchable, and no setting changes that.
+   **Verified (Android run #88, `54dc7d7`):** the required `Emulator indexing
+   and search` job is green, and that job stops at the first `expect` that does
+   not match, so green is the statement that all five searches found their file
+   — «كينساكو» in the clean render, «المنتصف» in the sideways-stored photo, and
+   «ديسمبر» in the new page-across-the-room fixture.
 
 Not done / not verified:
 
