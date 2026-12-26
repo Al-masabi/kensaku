@@ -214,45 +214,61 @@ jobs:
           RELEASE_APK="$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' | head -n 1)"
           test -n "$RELEASE_APK"
           LISTING="$(unzip -l "$RELEASE_APK")"
-          printf '%s\n' "$LISTING" | grep -E 'lib/.*/libonnxruntime\.so' | tee /dev/stderr
-          ONNX_SIZE="$(printf '%s\n' "$LISTING" | awk '/lib\/arm64-v8a\/libonnxruntime\.so/ {print $1}' | head -n 1)"
-          test -n "$ONNX_SIZE"
-          if [ "$ONNX_SIZE" -lt 3000000 ]; then
-            echo "::error title=OCR runtime too small::libonnxruntime.so is $ONNX_SIZE bytes in $RELEASE_APK; a real ONNX Runtime build is several megabytes."
-            exit 1
-          fi
-          # Tesseract4Android (Arabic OCR, ANDROID_PLAN.md §5 phase 4): the
-          # library's own binaries plus the language data the app needs before
-          # it can read a single Arabic image.
-          TESS_TESSERACT="$(printf '%s\n' "$LISTING" | awk -v want="lib/arm64-v8a/libtesseract.so" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
-          TESS_LEPTONICA="$(printf '%s\n' "$LISTING" | awk -v want="lib/arm64-v8a/libleptonica.so" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
-          for pair in "libtesseract=$TESS_TESSERACT" "libleptonica=$TESS_LEPTONICA"; do
-            name="${pair%%=*}"
-            size="${pair##*=}"
-            if [ -z "$size" ] || [ "$size" -lt 200000 ]; then
-              echo "::error title=$name.so missing::The release APK has no usable lib/arm64-v8a/$name.so ($size bytes), so Arabic OCR cannot run on the phone. lib/ entries in the APK: $(printf '%s\n' "$LISTING" | grep -E 'lib/' | head -n 20 | tr -s ' ' ' ' | paste -sd ';' -)"
+
+          # Size of one entry, by its exact name inside the APK. A here-string
+          # instead of a pipe: `grep | head` can take SIGPIPE, and pipefail
+          # would turn that into a failed step with nothing to read.
+          field() {
+            awk -v want="$1" \
+              'substr($0, length($0) - length(want) + 1) == want {print $1; exit}' <<< "$LISTING"
+          }
+          # The entries under one prefix, single line, for error messages.
+          listing_of() {
+            grep -E "$1" <<< "$LISTING" | tr -s ' ' ' ' | paste -sd ';' - || true
+          }
+          require() { # require <name> <size> <minimum> <what>
+            if [ -z "$2" ] || [ "$2" -lt "$3" ]; then
+              echo "::error title=$1 missing::$4 The APK has: $(listing_of "$5")"
               exit 1
             fi
-          done
-          ARABIC_DATA="$(printf '%s\n' "$LISTING" | awk -v want="assets/tessdata/ara.traineddata" 'substr($0, length($0) - length(want) + 1) == want {print $1}' | head -n 1)"
-          if [ -z "$ARABIC_DATA" ] || [ "$ARABIC_DATA" -lt 1000000 ]; then
-            echo "::error title=ara.traineddata missing::The APK carries no assets/tessdata/ara.traineddata (or it is truncated), so the first Arabic image would need a download. tools/android-prepare.mjs bundles it from tessdata_fast. assets/ entries in the APK: $(printf '%s\n' "$LISTING" | grep -E 'assets/' | head -n 10 | tr -s ' ' ' ' | paste -sd ';' -)"
-            exit 1
-          fi
+          }
+
+          ONNX_SIZE="$(field lib/arm64-v8a/libonnxruntime.so)"
+          require libonnxruntime.so "$ONNX_SIZE" 3000000 \
+            "libonnxruntime.so is not in the release APK (or is too small to be a real ONNX Runtime build), so OCR cannot run at all." \
+            "lib/"
+
+          # Tesseract4Android (Arabic OCR, ANDROID_PLAN.md §5 phase 4): its own
+          # binaries plus the language data the app needs before it can read a
+          # single Arabic image.
+          TESS_TESSERACT="$(field lib/arm64-v8a/libtesseract.so)"
+          TESS_LEPTONICA="$(field lib/arm64-v8a/libleptonica.so)"
+          require libtesseract.so "$TESS_TESSERACT" 200000 \
+            "Tesseract4Android's native library is not in the APK, so Arabic OCR cannot run on the phone. Check the dependency in ci/android/overlay/app/build.gradle.kts and the JitPack repository added by tools/android-prepare.mjs." \
+            "lib/"
+          require libleptonica.so "$TESS_LEPTONICA" 200000 \
+            "Leptonica (the image library Tesseract links) is not in the APK, so Arabic OCR cannot run on the phone." \
+            "lib/"
+          ARABIC_DATA="$(field assets/tessdata/ara.traineddata)"
+          require ara.traineddata "$ARABIC_DATA" 1000000 \
+            "The Arabic language data is not bundled in the APK (or is truncated), so the first Arabic image would need a download. tools/android-prepare.mjs bundles ara/eng from tessdata_fast." \
+            "assets/"
+
           # ONNX Runtime links the shared C++ runtime; tools/android-prepare.mjs
           # stages the NDK's libc++_shared.so beside it.
-          CXX_ARM64="$(printf '%s\n' "$LISTING" | awk '/lib\/arm64-v8a\/libc\+\+_shared\.so/ {print $1}' | head -n 1)"
-          if [ -z "$CXX_ARM64" ]; then
-            echo "::error title=libc++_shared.so missing::ONNX Runtime on Android links the shared C++ runtime, and the APK carries no lib/arm64-v8a/libc++_shared.so, so loading it would fail. Check the NDK staging step in tools/android-prepare.mjs."
-            exit 1
-          fi
+          CXX_ARM64="$(field lib/arm64-v8a/libc++_shared.so)"
+          require libc++_shared.so "$CXX_ARM64" 1 \
+            "ONNX Runtime on Android links the shared C++ runtime and the APK carries no lib/arm64-v8a/libc++_shared.so, so loading it would fail. Check the NDK staging step in tools/android-prepare.mjs." \
+            "lib/"
+
+          X86_ONNX="$(field lib/x86_64/libonnxruntime.so)"
           {
             echo '## OCR runtime in the APK'
             echo "- lib/arm64-v8a/libonnxruntime.so: $ONNX_SIZE bytes"
             echo "- lib/arm64-v8a/libc++_shared.so: $CXX_ARM64 bytes"
-            echo "- lib/x86_64/libonnxruntime.so: $(printf '%s\n' "$LISTING" | awk '/lib\/x86_64\/libonnxruntime\.so/ {print $1}' | head -n 1) bytes"
-            echo "- lib/arm64-v8a/libtesseract.so: $TESS_libtesseract bytes"
-            echo "- lib/arm64-v8a/libleptonica.so: $TESS_libleptonica bytes"
+            echo "- lib/x86_64/libonnxruntime.so: ${X86_ONNX:-absent} bytes"
+            echo "- lib/arm64-v8a/libtesseract.so: $TESS_TESSERACT bytes"
+            echo "- lib/arm64-v8a/libleptonica.so: $TESS_LEPTONICA bytes"
             echo "- assets/tessdata/ara.traineddata: $ARABIC_DATA bytes"
             echo "- APK size: $(stat -c%s "$RELEASE_APK") bytes"
           } >> "$GITHUB_STEP_SUMMARY"
