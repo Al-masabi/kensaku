@@ -1,8 +1,10 @@
 name: Arabic OCR spike
 
-# Phase 1b (ANDROID_PLAN.md): measures PP-OCRv5 mobile Arabic OCR quality and
-# RTL output order on the committed fixtures under tools/arabic-ocr-spike/.
-# This is a measurement job — it prints a verdict table; it does not gate APKs.
+# Phase 1b and the pre-Phase-4 bake-off (ANDROID_PLAN.md): measures PP-OCRv5
+# mobile Arabic OCR quality and RTL output order on the committed fixtures
+# under tools/arabic-ocr-spike/, compares it with Tesseract (ara+eng) on the
+# same images, and prints the decision table that picks the Arabic engine.
+# This is a measurement job — it prints the numbers; it does not gate APKs.
 
 on:
   push:
@@ -26,8 +28,22 @@ jobs:
         # Arabic/RTL recognition (bidi reordering of rec output).
         run: python3 -m pip install --disable-pip-version-check "rapidocr[rtl]" onnxruntime numpy python-bidi
 
+      - name: Install Tesseract (ara+eng) for the bake-off
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng
+          tesseract --version | head -n 1
+          ls -l "$(ls -d /usr/share/tesseract-ocr/*/tessdata | head -n 1)"/ara.traineddata
+
       - name: Run Arabic OCR spike
         run: python3 tools/arabic-ocr-spike/run_spike.py
+        env:
+          OCR_MODEL_DIR: ${{ runner.temp }}/ocr-models
+
+      # The numbers that pick the Arabic engine (ANDROID_PLAN.md §5, blocking
+      # phase 4). Runs on the same fixtures, plus the two screenshot fixtures.
+      - name: Run the OCR engine bake-off
+        run: python3 tools/arabic-ocr-spike/bakeoff.py
         env:
           OCR_MODEL_DIR: ${{ runner.temp }}/ocr-models
 

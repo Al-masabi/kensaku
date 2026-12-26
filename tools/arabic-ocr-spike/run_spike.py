@@ -134,6 +134,48 @@ def extract(res):
     return list(zip(boxes, txts, scores))
 
 
+def recognise_strip(strip, engine):
+    """Recognise one line strip with a sliding window (plan row 39).
+
+    The recogniser was trained on short lines, so a long strip is cut into
+    windows of at most 6.5x its height with a 25% overlap; each cut is moved to
+    a whitespace column so no word is split, and the pieces are joined.
+    """
+    ch = strip.shape[0]
+    max_w = max(1, int(6.5 * ch))
+    if strip.shape[1] <= max_w:
+        out = extract(engine(strip, use_det=False, use_cls=False) or [])
+        return out[0][1] if out else ""
+    overlap = max_w // 4
+    step = max_w - overlap
+    starts = list(range(0, strip.shape[1] - overlap, step))
+    if starts[-1] + max_w < strip.shape[1]:
+        starts.append(strip.shape[1] - max_w)
+    gray = strip.min(axis=2)
+    empty_cols = {c for c in range(strip.shape[1]) if (gray[:, c] > 200).all()}
+    parts = []  # (text, space_before)
+    for i, x0 in enumerate(starts):
+        cand = []
+        if i > 0:
+            pref = x0 + overlap // 2
+            cand = [c for c in empty_cols if x0 <= c <= x0 + overlap]
+            bx = min(cand, key=lambda c: abs(c - pref)) if cand else x0
+            if bx <= starts[i - 1]:
+                continue
+            x0 = bx
+        x1 = min(strip.shape[1], x0 + max_w)
+        out = extract(engine(strip[:, x0:x1], use_det=False, use_cls=False) or [])
+        txt = out[0][1] if out else ""
+        if txt:
+            parts.append((txt, i > 0 and (not cand or bx in empty_cols)))
+    text = ""
+    for txt, sp in parts:
+        if text and sp and not text.endswith(" "):
+            text += " "
+        text += txt
+    return text.strip()
+
+
 def group_lines(items, y_tol_ratio=0.6):
     """Group fragments into lines by y-band; return bands sorted top->bottom."""
     if not items:
@@ -264,42 +306,8 @@ def main() -> int:
             if crop.size == 0:
                 continue
 
-            def rec_strip(strip, engine):
-                ch = strip.shape[0]
-                max_w = max(1, int(6.5 * ch))
-                if strip.shape[1] <= max_w:
-                    out = extract(engine(strip, use_det=False, use_cls=False) or [])
-                    return out[0][1] if out else ""
-                overlap = max_w // 4
-                step = max_w - overlap
-                starts = list(range(0, strip.shape[1] - overlap, step))
-                if starts[-1] + max_w < strip.shape[1]:
-                    starts.append(strip.shape[1] - max_w)
-                gray = strip.min(axis=2)
-                empty_cols = {c for c in range(strip.shape[1]) if (gray[:, c] > 200).all()}
-                parts = []  # (text, space_before)
-                for i, x0 in enumerate(starts):
-                    if i > 0:
-                        pref = x0 + overlap // 2
-                        cand = [c for c in empty_cols if x0 <= c <= x0 + overlap]
-                        bx = min(cand, key=lambda c: abs(c - pref)) if cand else x0
-                        if bx <= starts[i - 1]:
-                            continue
-                        x0 = bx
-                    x1 = min(strip.shape[1], x0 + max_w)
-                    out = extract(engine(strip[:, x0:x1], use_det=False, use_cls=False) or [])
-                    txt = out[0][1] if out else ""
-                    if txt:
-                        parts.append((txt, i > 0 and (not cand or bx in empty_cols)))
-                text = ""
-                for txt, sp in parts:
-                    if text and sp and not text.endswith(" "):
-                        text += " "
-                    text += txt
-                return text.strip()
-
-            t_dict = rec_strip(crop, engine_dict)
-            t_plain = rec_strip(crop, engine_plain)
+            t_dict = recognise_strip(crop, engine_dict)
+            t_plain = recognise_strip(crop, engine_plain)
             vis_words = [b[1] for b in sorted(band["items"], key=lambda b: bbox_of(b[0])[0])]
             merged_dict_lines.append(t_dict)
             merged_plain_lines.append(t_plain)
