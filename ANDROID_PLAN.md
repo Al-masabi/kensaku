@@ -467,17 +467,20 @@ Done:
    committed fixture `ci/android/fixtures/arabic-rotated-photo.jpg` (pixels
    sideways, `Orientation=6`, built by `tools/arabic-ocr-spike/photo_fixture.py`)
    is pushed by `emulator-index`, which fails unless a word from it is
-   searchable — i.e. unless the rotation is applied.
-   **Verified (Android run #84, `2d36bd0`, CI #84 green):** the release APK carries
-   `lib/arm64-v8a/libtesseract.so` + `libleptonica.so` and
-   `assets/tessdata/ara.traineddata`, and the required emulator job passed with
-   the new phase — the embedded engine read
-   `tools/arabic-ocr-spike/fixtures/clean_simple.png`, and the word «كينساكو»
-   from the text it read found the image. APK size grew by ~6 MB in both builds
-   (debug arm64 71.9 → 77.5 MB, release arm64 30.0 → 36.0 MB: two native
-   libraries plus ~3.3 MB of language data). The CI job that proves it is
-   `Debug APK (arm64)` (artifact check) plus `Emulator indexing and search`
-   (the bridge and the search).
+   searchable — i.e. unless the rotation is applied. Thumbnails follow the same
+   tag in Rust (`decode_oriented`), so a photo's result-grid thumbnail is not
+   sideways either.
+   **Verified (Android runs #84 and #86, the second at `431b895`):** the
+   required emulator job pushed the upright image and the sideways-stored
+   photo; the embedded engine read both, and a word from each was searchable —
+   the second only possible once the EXIF rotation is applied. Run #84 also
+   proved the release APK carries `lib/arm64-v8a/libtesseract.so` +
+   `libleptonica.so` and `assets/tessdata/ara.traineddata`, and that the word
+   «كينساكو» read from `tools/arabic-ocr-spike/fixtures/clean_simple.png` finds
+   the file. APK size grew by ~6 MB in both builds (debug arm64 71.9 → 77.5 MB,
+   release arm64 30.0 → 36.0 MB: two native libraries plus ~3.3 MB of language
+   data). The jobs that prove it are `Debug APK (arm64)` (artifact check) plus
+   `Emulator indexing and search` (the bridge, the rotation and the search).
 
 Not done / not verified:
 
@@ -500,10 +503,7 @@ Not done / not verified:
 - Indra OCR pack: the same runtime path, but its pack is large and its quality
   on Arabic is unmeasured; not wired to a default.
 - Thumbnails for scanned pages still come from the existing preview path; no
-  change was needed for this phase. The 240 px thumbnails Rust generates for a
-  photo still ignore EXIF orientation (the in-app preview is drawn by the
-  webview, which honours it), so a phone photo's grid thumbnail can appear
-  sideways — a display bug, not an indexing one, and not fixed yet.
+  change was needed for this phase.
 
 ## 4. Build and CI (a phase is done only when this passes)
 

@@ -3,7 +3,7 @@
 // below is unused there. Keeping one file, the Android build allows it.
 #![cfg_attr(target_os = "android", allow(dead_code))]
 
-use image::{DynamicImage, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use serde::Serialize;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
@@ -969,6 +969,32 @@ pub(crate) fn decode_guarded(path: &Path) -> Option<DynamicImage> {
     reader.decode().ok()
 }
 
+/// Decodes an image with its EXIF orientation applied.
+///
+/// A phone photo stores the pixels the way the sensor saw them and puts the
+/// rotation in the EXIF tag. The webview honours that tag when it draws a
+/// preview, but a thumbnail built from the raw pixels shows the page sideways.
+/// The OCR path deals with the same tag on the Kotlin side (`TessOcr.kt`).
+fn decode_oriented(path: &Path) -> Option<DynamicImage> {
+    let (width, height) = dimensions(path)?;
+
+    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut limits = Limits::default();
+    // The stored pixels can be portrait while the page is landscape; allow
+    // either side up to the dimension the file actually has.
+    let longest = width.max(height);
+    limits.max_image_width = Some(longest);
+    limits.max_image_height = Some(longest);
+    limits.max_alloc = Some(MAX_IMAGE_PIXELS * 5);
+    reader.limits(limits);
+
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    Some(image)
+}
+
 /// Computes a 64-bit difference hash (dHash) for an image.
 ///
 /// The image is reduced to 9x8 grayscale; each bit records whether the left
@@ -1054,7 +1080,7 @@ pub fn thumbnail(path: &Path, out_dir: &Path) -> Option<PathBuf> {
     // Background work: the grid, watcher and phash backfill all decode here.
     let bytes = decode_reservation_bytes(path)?;
     let _permit = crate::util::budget::background_budget().acquire(bytes);
-    let image = decode_guarded(path)?;
+    let image = decode_oriented(path)?;
     std::fs::create_dir_all(out_dir).ok()?;
 
     let temp = out_dir.join(format!(
@@ -1325,6 +1351,32 @@ mod tests {
         let a = phash64(&red).expect("red phash");
         let b = phash64(&blue).expect("blue phash");
         assert_eq!((a ^ b).count_ones(), 0);
+    }
+
+    /// A camera photo: the pixels are stored sideways and EXIF `Orientation`
+    /// says which way is up. The thumbnail must follow the tag — otherwise a
+    /// phone photo shows up rotated in the result grid while the page itself
+    /// (and the text OCR read from it) is upright.
+    #[test]
+    fn thumbnail_of_a_rotated_photo_comes_out_upright() {
+        let dir = TempDir::new("oriented-thumbnail");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../ci/android/fixtures/arabic-rotated-photo.jpg");
+        assert!(source.is_file(), "missing fixture {}", source.display());
+        // Sanity: the file really is stored rotated (portrait pixels) …
+        let (stored_w, stored_h) = dimensions(&source).expect("stored dimensions");
+        assert!(
+            stored_h > stored_w,
+            "fixture should be stored portrait, got {stored_w}x{stored_h}"
+        );
+
+        // … and its thumbnail is landscape once the orientation is applied.
+        let thumb = thumbnail(&source, &dir.path).expect("thumbnail generated");
+        let (width, height) = image::image_dimensions(&thumb).expect("thumbnail dimensions");
+        assert!(
+            width > height,
+            "the thumbnail kept the stored rotation: {width}x{height}"
+        );
     }
 
     #[test]
