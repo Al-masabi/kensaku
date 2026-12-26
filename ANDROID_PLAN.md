@@ -458,6 +458,16 @@ Done:
    APK, and `emulator-index` now ends by pushing one Arabic image and failing
    unless the bridge logs a read (Rust → Kotlin → Tesseract) and the words come
    back in a search.
+5. **Photos are read the way a viewer shows them** — a camera stores the pixels
+   as the sensor saw them and keeps the rotation in EXIF `Orientation`, and
+   Tesseract reads pixels only. `TessOcr.read` now decodes the file itself,
+   applies the tag (`ROTATE_90/180/270`, the two flips and the two transposes),
+   caps the long side at 3000 px (a 12 MP Bitmap is 48 MB of heap, and
+   recognition gains nothing past that) and hands Tesseract a `Bitmap`. The
+   committed fixture `ci/android/fixtures/arabic-rotated-photo.jpg` (pixels
+   sideways, `Orientation=6`, built by `tools/arabic-ocr-spike/photo_fixture.py`)
+   is pushed by `emulator-index`, which fails unless a word from it is
+   searchable — i.e. unless the rotation is applied.
    **Verified (Android run #84, `2d36bd0`, CI #84 green):** the release APK carries
    `lib/arm64-v8a/libtesseract.so` + `libleptonica.so` and
    `assets/tessdata/ara.traineddata`, and the required emulator job passed with
@@ -490,7 +500,10 @@ Not done / not verified:
 - Indra OCR pack: the same runtime path, but its pack is large and its quality
   on Arabic is unmeasured; not wired to a default.
 - Thumbnails for scanned pages still come from the existing preview path; no
-  change was needed for this phase.
+  change was needed for this phase. The 240 px thumbnails Rust generates for a
+  photo still ignore EXIF orientation (the in-app preview is drawn by the
+  webview, which honours it), so a phone photo's grid thumbnail can appear
+  sideways — a display bug, not an indexing one, and not fixed yet.
 
 ## 4. Build and CI (a phase is done only when this passes)
 

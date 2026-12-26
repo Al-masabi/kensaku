@@ -246,6 +246,11 @@ STEP="Tesseract4Android reads Arabic on the device"
 adb shell mkdir -p /sdcard/Pictures
 adb push tools/arabic-ocr-spike/fixtures/clean_simple.png /sdcard/Pictures/arabic-check.png >/dev/null ||
   fail "cannot push the Arabic OCR fixture"
+# A page the way a phone stores a photo: pixels sideways, EXIF Orientation=6
+# (tools/arabic-ocr-spike/photo_fixture.py). Tesseract reads pixels and ignores
+# the tag, so this file is readable only if the bridge applies the rotation.
+adb push ci/android/fixtures/arabic-rotated-photo.jpg /sdcard/Pictures/ >/dev/null ||
+  fail "cannot push the rotated photo fixture"
 sed 's#"ocr_enabled": false#"ocr_enabled": true#; s#/storage/emulated/0/Download#/storage/emulated/0/Pictures#' \
   "$TMP/config.json" > "$TMP/config-tess.json"
 adb shell am force-stop "$PKG"
@@ -265,4 +270,13 @@ expect كينساكو arabic-check.png 90 ||
 $LOG
 $(since | grep -E 'tesseract|Kensaku OCR' | tail -n 6)"
 report notice "Arabic OCR search" "$LOG"
+
+STEP="a photo stored sideways keeps its text"
+LOG=""
+expect المنتصف arabic-rotated-photo.jpg 120 ||
+  fail "the rotated photo (EXIF Orientation=6) is not searchable, so the text is
+being read sideways — the bridge must apply the EXIF rotation before Tesseract:
+$LOG
+$(since | grep -E 'tesseract|Kensaku OCR' | tail -n 6)"
+report notice "Rotated photo search" "$LOG"
 snap "arabic ocr"

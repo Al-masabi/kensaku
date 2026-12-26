@@ -18,10 +18,15 @@
 package com.gochi.kensaku.mob
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.max
 
 object TessOcr {
   /** Languages used for indexing: Arabic plus English for mixed documents. */
@@ -33,6 +38,12 @@ object TessOcr {
 
   /** A traineddata cut short by a dropped connection is worse than none. */
   private const val MIN_BYTES = 200_000L
+
+  /**
+   * Long side handed to Tesseract. A phone photo is 4000 px wide of the same
+   * page — far past what recognition uses, and a 12 MP Bitmap is 48 MB of heap.
+   */
+  private const val MAX_LONG_SIDE = 3000
 
   class Status(val ready: Boolean, val dataPath: String, val error: String?)
 
@@ -129,21 +140,102 @@ object TessOcr {
    *
    * `PSM_SINGLE_BLOCK` (6) is what the bake-off measured best on both fixtures
    * classes the app sees: a photographed page and a screenshot.
+   *
+   * The image is decoded here rather than handed over as a file, because a
+   * phone photo stores the pixels the way the sensor saw them and puts the
+   * rotation in EXIF `Orientation`; Tesseract reads pixels and ignores the tag,
+   * so an upright page would be recognised sideways (see
+   * `ci/android/fixtures/arabic-rotated-photo.jpg`).
    */
   @Synchronized
   fun read(context: Context, path: String): String {
     val file = File(path)
     if (!file.isFile) throw IllegalStateException("no such image: $path")
+    val page = loadUpright(file)
     val tess = TessBaseAPI()
     try {
       if (!tess.init(root(context).absolutePath, LANGUAGES)) {
         throw IllegalStateException("Tesseract init failed for $LANGUAGES in ${root(context)}")
       }
       tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
-      tess.setImage(file)
+      tess.setImage(page)
       return tess.getUTF8Text() ?: ""
     } finally {
       tess.recycle()
+      page.recycle()
     }
+  }
+
+  /** Decodes the image upright and no larger than [MAX_LONG_SIDE]. */
+  private fun loadUpright(file: File): Bitmap {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      throw IllegalStateException("cannot read the image: ${file.absolutePath}")
+    }
+    val options = BitmapFactory.Options().apply {
+      inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight)
+    }
+    val decoded = BitmapFactory.decodeFile(file.absolutePath, options)
+      ?: throw IllegalStateException("cannot decode the image: ${file.absolutePath}")
+
+    var page = applyOrientation(decoded, orientationOf(file))
+    if (page !== decoded) decoded.recycle()
+
+    val longSide = max(page.width, page.height)
+    if (longSide > MAX_LONG_SIDE) {
+      val scale = MAX_LONG_SIDE.toFloat() / longSide
+      val smaller = Bitmap.createScaledBitmap(
+        page,
+        max(1, (page.width * scale).toInt()),
+        max(1, (page.height * scale).toInt()),
+        true,
+      )
+      if (smaller !== page) page.recycle()
+      page = smaller
+    }
+    return page
+  }
+
+  /**
+   * Power-of-two subsampling that still leaves at least [MAX_LONG_SIDE] pixels
+   * on the long side, so the final resize downscales instead of upscaling.
+   */
+  private fun sampleSizeFor(width: Int, height: Int): Int {
+    var sample = 1
+    while (max(width, height) / (sample * 2) >= MAX_LONG_SIDE) sample *= 2
+    return sample
+  }
+
+  /** EXIF orientation of a file, or [ExifInterface.ORIENTATION_NORMAL]. */
+  private fun orientationOf(file: File): Int =
+    try {
+      ExifInterface(file.absolutePath)
+        .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (e: Exception) {
+      // PNG/WebP, no metadata, or an unreadable header: the pixels as stored.
+      ExifInterface.ORIENTATION_NORMAL
+    }
+
+  /** Applies EXIF orientation, so recognition sees the page the way a viewer does. */
+  private fun applyOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+    val matrix = Matrix()
+    when (orientation) {
+      ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+      ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+      ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+      ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+      ExifInterface.ORIENTATION_TRANSPOSE -> {
+        matrix.postRotate(90f)
+        matrix.postScale(-1f, 1f)
+      }
+      ExifInterface.ORIENTATION_TRANSVERSE -> {
+        matrix.postRotate(270f)
+        matrix.postScale(-1f, 1f)
+      }
+      else -> return bitmap
+    }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
   }
 }

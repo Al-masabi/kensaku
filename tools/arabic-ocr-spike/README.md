@@ -52,6 +52,21 @@ python3 -m pip install pillow arabic-reshaper python-bidi
 python3 tools/arabic-ocr-spike/render_fixtures.py
 ```
 
+Phone-shaped fixture for the Android tests (not part of the CER tables):
+
+```sh
+python3 -m pip install pillow
+python3 tools/arabic-ocr-spike/photo_fixture.py \
+  tools/arabic-ocr-spike/fixtures/multiline_rtl.png \
+  ci/android/fixtures/arabic-rotated-photo.jpg
+```
+
+A camera writes the pixels the way the sensor saw them and keeps the rotation
+in EXIF `Orientation`, so an upright page arrives sideways. The generated file
+(the pixels rotated 90°, EXIF orientation 6) is committed, and
+`ci/android/emulator-index.sh` fails unless its text is still searchable —
+i.e. unless the Android bridge applies the tag before Tesseract.
+
 The spike is a measurement, not a quality gate: the verdict (good enough /
 needs Tesseract fallback / needs reordering post-process) is recorded in
 `ANDROID_PLAN.md` Phase 1b.
