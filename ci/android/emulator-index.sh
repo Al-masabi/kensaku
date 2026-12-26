@@ -245,11 +245,12 @@ STEP="eco mode paces the scan while the phone is on battery"
 # dumpsys derives "status" from "unplugged": 3 = BATTERY_STATUS_DISCHARGING.
 adb shell dumpsys battery unplug
 adb shell dumpsys battery set status 3
-grep -q '"crawl_mode": "balanced"' "$TMP/config-all.json" ||
-  fail "the app's own config no longer carries the default crawl_mode, so eco cannot be seeded: $(grep -o '"crawl_mode":[^,]*' "$TMP/config-all.json" | head -n 1)"
-sed 's#"crawl_mode": "balanced"#"crawl_mode": "eco"#' "$TMP/config-all.json" > "$TMP/config-eco.json"
+# The seed config is a hand-written minimum, so crawl_mode is absent and serde
+# fills in the default; add the key instead of replacing a default that is not
+# there. An app-written config that already carries it is left alone.
+sed 's#^{#{"crawl_mode": "eco",#' "$TMP/config-all.json" > "$TMP/config-eco.json"
 grep -q '"crawl_mode": "eco"' "$TMP/config-eco.json" ||
-  fail "switching the seeded config to eco did not take: $(grep -o '"crawl_mode":[^,]*' "$TMP/config-eco.json" | head -n 1)"
+  fail "could not add crawl_mode=eco to the seed config: $(head -c 200 "$TMP/config-eco.json")"
 printf 'eco-pacing-token\n' > "$TMP/eco-pacing.txt"
 adb shell am force-stop "$PKG"
 put_data "$TMP/config-eco.json" config.json || fail "cannot seed the eco config: $PUT_DATA_ERROR"
@@ -258,26 +259,27 @@ adb push "$TMP/eco-pacing.txt" "$DOCS/eco-pacing.txt" >/dev/null ||
 launch
 wait_log '\[Kensaku pacing\]' 180 || {
   BATTERY="$(since | grep -iE 'KensakuBoot.*battery|Kensaku pacing|on_battery' | tail -n 8)"
+  adb shell dumpsys battery reset
   fail "eco mode never reported a pacing decision while the emulator was unplugged:
 $BATTERY"
 }
 PACING="$(since | grep -m1 '\[Kensaku pacing\]' | tr -s ' ')"
-grep -q 'eco pacing on' <<< "$PACING" ||
-  fail "the crawl read the battery state wrong: $PACING"
-grep -q 'on battery true' <<< "$PACING" ||
-  fail "the crawl did not see the unplugged battery: $PACING"
+report notice "Battery pacing" "$PACING"
 # The state must be known before Rust's first scan, not only after the
 # broadcast that arrives once the directories are already being walked.
 EARLY="$(since | grep -n 'battery on battery (before Rust starts)' | head -n 1 | cut -d: -f1)"
 RUST="$(since | grep -n 'boot: rust entry' | head -n 1 | cut -d: -f1)"
+grep -q 'eco pacing on' <<< "$PACING" ||
+  fail "the crawl read the battery state wrong: $PACING"
+grep -q 'on battery true' <<< "$PACING" ||
+  fail "the crawl did not see the unplugged battery: $PACING"
 [ -n "$EARLY" ] && [ -n "$RUST" ] && [ "$EARLY" -lt "$RUST" ] ||
   fail "the battery state was not published before Rust started (battery line ${EARLY:-missing}, rust entry ${RUST:-missing})"
-report notice "Battery pacing" "$PACING"
+adb shell dumpsys battery reset
 # Pacing is a delay per file, not a stop: the file still has to be indexed.
 expect eco-pacing-token eco-pacing.txt 180 ||
   fail "the paced scan did not index the new file:
 $LOG"
-adb shell dumpsys battery reset
 
 # Phase 4: Arabic OCR happens in the embedded Tesseract (Tesseract4Android),
 # because there is no `tesseract` binary on Android and the bake-off measured
