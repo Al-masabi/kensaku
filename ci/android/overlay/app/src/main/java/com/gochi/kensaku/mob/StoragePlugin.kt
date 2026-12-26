@@ -46,11 +46,14 @@ class StoragePlugin(private val firstActivity: Activity) : Plugin(firstActivity)
     get() = PluginManager.activity ?: firstActivity
 
   /**
-   * One worker thread for OCR: TessBaseAPI is not thread-safe, and a download
-   * or a recognition must never block the UI thread.
+   * Workers for OCR. Not the UI thread (a download or a recognition must never
+   * block it), and not one thread either: a single worker serialized every
+   * image in a scan, which is what made "reading inside documents" crawl on a
+   * phone with eight cores. `TessOcr` hands each job its own engine and caps
+   * them at the same number, so this pool's size is the concurrency it meant.
    */
   private val ocrWorker: java.util.concurrent.ExecutorService =
-    java.util.concurrent.Executors.newSingleThreadExecutor()
+    java.util.concurrent.Executors.newFixedThreadPool(TessOcr.maxEngines())
 
   private fun storageStatus(): JSObject {
     val res = JSObject()

@@ -847,12 +847,16 @@ fn tesseract_ocr(path: &Path) -> crate::ocr::OcrOutcome {
     let Some(path_str) = path.to_str() else {
         return OcrOutcome::NoText;
     };
+    // Milliseconds per image, because a phone's scan is dominated by this call
+    // and "1h 35m left" cannot be argued with from a percentage alone.
+    let started = std::time::Instant::now();
     match crate::mob::ocr_text(path_str) {
         Ok(text) if text.trim().is_empty() => OcrOutcome::NoText,
         Ok(text) => {
             eprintln!(
-                "[Kensaku OCR] tesseract4android read {} chars",
-                text.chars().count()
+                "[Kensaku OCR] tesseract4android read {} chars in {} ms",
+                text.chars().count(),
+                started.elapsed().as_millis()
             );
             OcrOutcome::Text(text)
         }

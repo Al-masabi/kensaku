@@ -56,6 +56,32 @@ object TessOcr {
    */
   private const val MAX_LONG_SIDE = 2000
 
+  /**
+   * How many Tesseract engines may recognize at the same time.
+   *
+   * The Rust indexer extracts several files in parallel, so one synchronized
+   * engine made OCR the slowest serial stage of a scan ("reading inside
+   * documents" at a crawl on a phone). Each `TessBaseAPI` is not thread-safe,
+   * but separate instances are: this is a small pool, not a lock. Two is a
+   * memory decision, not a CPU one — every engine holds ~30 MB of native
+   * model state, and the phone also has the WebView and ONNX Runtime loaded.
+   */
+  private const val MAX_ENGINES = 2
+
+  /** Idle engines, ready to reuse. Guarded by [poolLock]. */
+  private val pool = ArrayDeque<TessBaseAPI>()
+  private val poolLock = Any()
+
+  /** Bounds the number of simultaneous engines; one permit is one engine. */
+  private val permits = java.util.concurrent.Semaphore(MAX_ENGINES, true)
+
+  /** How many engines may exist at once; the plugin sizes its workers with it. */
+  fun maxEngines(): Int = MAX_ENGINES
+
+  /** Engines built so far and images read, for the log line. */
+  private var created = 0
+  private var read = 0
+
   class Status(val ready: Boolean, val dataPath: String, val error: String?)
 
   /** `<filesDir>/tesseract`, the directory TessBaseAPI is initialised with. */
@@ -146,11 +172,18 @@ object TessOcr {
   }
 
   /**
-   * Reads one image. TessBaseAPI is not thread-safe, so callers serialise on
-   * this object (the Rust indexer can ask from several threads).
+   * Reads one image on a borrowed engine.
    *
-   * `PSM_SINGLE_BLOCK` (6) stays: at the size above `PSM_SPARSE_TEXT` (11)
-   * finds one more word on the booklet (10 of 11 against 9) but collapses on a
+   * Speed, and why this is not `@Synchronized` any more: a scan of a few
+   * thousand photos spent its time here, and two things were wrong. Every call
+   * built a `TessBaseAPI`, ran `init()` — which loads `ara` and `eng` from disk
+   * and builds the recogniser state — and then threw it away, so the model was
+   * paid for once per image; and one lock plus one worker thread meant a phone
+   * with eight cores recognized one image at a time. Now the engines are built
+   * once and borrowed from [pool], up to [MAX_ENGINES] in flight.
+   *
+   * `PSM_SINGLE_BLOCK` (6) stays: at [MAX_LONG_SIDE] `PSM_SPARSE_TEXT` (11)
+   * finds one more word on a booklet (10 of 11 against 9) but collapses on a
    * page that fills part of the frame (6 of 13 against 12), and a photographed
    * page is the common case. Measured, not inherited from a default.
    *
@@ -160,23 +193,60 @@ object TessOcr {
    * so an upright page would be recognised sideways (see
    * `ci/android/fixtures/arabic-rotated-photo.jpg`).
    */
-  @Synchronized
   fun read(context: Context, path: String): String {
     val file = File(path)
     if (!file.isFile) throw IllegalStateException("no such image: $path")
-    val page = loadUpright(file)
-    val tess = TessBaseAPI()
+    // Waiting for an engine before decoding keeps peak memory at MAX_ENGINES
+    // bitmaps instead of one per queued caller.
+    permits.acquire()
     try {
-      if (!tess.init(root(context).absolutePath, LANGUAGES)) {
-        throw IllegalStateException("Tesseract init failed for $LANGUAGES in ${root(context)}")
+      val engine = borrow(context)
+      val page = loadUpright(file)
+      try {
+        engine.setImage(page)
+        val text = engine.getUTF8Text() ?: ""
+        countRead()
+        return text
+      } finally {
+        page.recycle()
+        handOver(engine)
       }
-      tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
-      tess.setImage(page)
-      return tess.getUTF8Text() ?: ""
     } finally {
-      tess.recycle()
-      page.recycle()
+      permits.release()
     }
+  }
+
+  /** An idle engine, or a new one when the pool is empty. */
+  private fun borrow(context: Context): TessBaseAPI =
+    synchronized(poolLock) { pool.removeFirstOrNull() } ?: newEngine(context)
+
+  /** Returns an engine to the pool. Never recycled: that costs the model load. */
+  private fun handOver(engine: TessBaseAPI) {
+    synchronized(poolLock) { pool.addLast(engine) }
+  }
+
+  private fun countRead() {
+    val progress = synchronized(poolLock) {
+      read += 1
+      if (read % 50 == 0) "read $read image(s) on $created engine(s) of at most $MAX_ENGINES" else null
+    }
+    if (progress != null) android.util.Log.i("KensakuOcr", progress)
+  }
+
+  /** Builds an engine and keeps it for the next image. */
+  private fun newEngine(context: Context): TessBaseAPI {
+    val tess = TessBaseAPI()
+    if (!tess.init(root(context).absolutePath, LANGUAGES)) {
+      tess.recycle()
+      throw IllegalStateException("Tesseract init failed for $LANGUAGES in ${root(context)}")
+    }
+    tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
+    synchronized(poolLock) {
+      created += 1
+      val n = created
+      android.util.Log.i("KensakuOcr", "tesseract engine #$n ready (at most $MAX_ENGINES)")
+    }
+    return tess
   }
 
   /** Decodes the image upright and no larger than [MAX_LONG_SIDE]. */

@@ -318,6 +318,19 @@ $OCRLOG"
 }
 report notice "Tesseract4Android on the emulator" \
   "$(since | grep -E 'tesseract4android read|KensakuOcr|Kensaku OCR' | cut -c1-220)"
+
+# And it is one engine, not one engine per image: `TessBaseAPI.init()` loads
+# ara+eng and builds the recogniser state, so doing that per photo is what made
+# a phone's "reading inside documents" crawl. Fewer engines than images means
+# the pool handed an engine over instead of building a new one.
+STEP="one Tesseract engine is reused instead of rebuilt per image"
+ENGINES="$(since | grep -c 'KensakuOcr.*tesseract engine #')"
+READS="$(since | grep -c 'tesseract4android read')"
+[ "${READS:-0}" -ge 2 ] ||
+  fail "fewer than two images were read ($READS), so engine reuse cannot be shown"
+[ "${ENGINES:-0}" -lt "${READS:-0}" ] ||
+  fail "every image built its own Tesseract engine ($ENGINES engine(s) for $READS image(s)): the model load is being paid per file again"
+report notice "Tesseract engine reuse" "$ENGINES engine(s) for $READS image(s)"
 LOG=""
 expect كينساكو arabic-check.png 90 ||
   fail "the Arabic text read from the image is not searchable:

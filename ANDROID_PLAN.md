@@ -549,6 +549,38 @@ Done:
    — «كينساكو» in the clean render, «المنتصف» in the sideways-stored photo, and
    «ديسمبر» in the new page-across-the-room fixture.
 
+7. **Why a phone scan crawls where a laptop flies — three defects, all in the
+   OCR stage** (2026-12-22, from the user's phone: «Reading inside documents
+   55 of 5,124 files, ~1h 35m left»). A phone is slower than a laptop by
+   nature — ARM cores at a fraction of the clock, `/sdcard` behind FUSE where
+   every `open`/`read` crosses a userspace daemon, and a few GB of RAM instead
+   of tens. But the scan was not merely slower, it was pathological, and the
+   code said why:
+   - **every image built and threw away a `TessBaseAPI`**: `init()` loads
+     `ara`+`eng` from disk and builds the recogniser state (100–400 ms on a
+     phone), and `read()` then called `recycle()`. On thousands of photos that
+     is minutes of pure model loading, paid per file;
+   - **`@Synchronized read()` plus `Executors.newSingleThreadExecutor()`**:
+     one lock and one worker for every image, so eight cores recognized as
+     one. OCR was the slowest stage of the scan *and* the only serial one;
+   - **no per-image timing**, so the percentage could not be turned into a
+     diagnosis.
+   Fixed: `TessOcr` now keeps a pool of at most `MAX_ENGINES` (2) engines,
+   each used by one thread at a time, built once and handed back (never
+   recycled); the plugin's single worker became a fixed pool of the same size.
+   Two is a memory decision — an engine holds ~30 MB of native state and the
+   phone also carries the WebView and ONNX Runtime. The Rust side logs
+   `tesseract4android read N chars in M ms`, which is the number the next phone
+   report can be built on. `OCR_REVISION` is 3 now: the size change (2000 px)
+   changes what OCR produces, so existing indexes re-read images once instead
+   of keeping the text the old size made. The emulator job asserts reuse —
+   fewer `tesseract engine #n ready` lines than `tesseract4android read`
+   lines — and that at least two images were read.
+   **Not measured on the phone:** the speed-up is reasoned and structurally
+   verified, not benchmarked on that SoC. Speed on a laptop is ~10× per core
+   before any of this; what is planted here removes the *avoidable* factors,
+   not the hardware gap.
+
 Not done / not verified:
 
 - **Nothing has run the engine on a phone yet.** The APK contains the runtime
