@@ -80,7 +80,7 @@ object TessOcr {
 
   /** Engines built so far and images read, for the log line. */
   private var created = 0
-  private var read = 0
+  private var reads = 0
 
   class Status(val ready: Boolean, val dataPath: String, val error: String?)
 
@@ -199,8 +199,15 @@ object TessOcr {
     // Waiting for an engine before decoding keeps peak memory at MAX_ENGINES
     // bitmaps instead of one per queued caller.
     permits.acquire()
+    val engine = try {
+      borrow(context)
+    } catch (e: Throwable) {
+      permits.release()
+      throw e
+    }
+    // Every path returns the engine to the pool: rebuilding one is the cost
+    // this method exists to stop paying.
     try {
-      val engine = borrow(context)
       val page = loadUpright(file)
       try {
         engine.setImage(page)
@@ -209,9 +216,9 @@ object TessOcr {
         return text
       } finally {
         page.recycle()
-        handOver(engine)
       }
     } finally {
+      handOver(engine)
       permits.release()
     }
   }
@@ -227,8 +234,8 @@ object TessOcr {
 
   private fun countRead() {
     val progress = synchronized(poolLock) {
-      read += 1
-      if (read % 50 == 0) "read $read image(s) on $created engine(s) of at most $MAX_ENGINES" else null
+      reads += 1
+      if (reads % 50 == 0) "read $reads image(s) on $created engine(s) of at most $MAX_ENGINES" else null
     }
     if (progress != null) android.util.Log.i("KensakuOcr", progress)
   }
