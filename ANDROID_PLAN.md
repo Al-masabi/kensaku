@@ -609,6 +609,15 @@ Done in slice 1 — **the phone shell**:
    long press excludes once, cancel/leave before the threshold does nothing,
    `aria-pressed`).
 
+**Verified (Android run #95, `c625d66`):** `CI #95` (Web: `tsc --noEmit`,
+`vitest run` 89 tests, `vite build`), `Arabic OCR spike #91` and
+`Android #95` are green, including the required `Emulator indexing and search`
+and `Emulator launch and relaunch` jobs — so the new bar renders on the device
+and the existing touch/UI assertions still pass with it in place. The first
+attempt of that run died on an emulator infrastructure hiccup (the Pixel
+Launcher ANR'd over the app and `wait_text` saw the dialog; the app's own
+milestones show `home shown` at 1467 ms); `gh run rerun --failed` passed.
+
 Still open in this phase: bottom sheets for the `@` scope picker and the `/`
 command menu (rows are sized for touch, the containers are still popovers), the
 selection FABs, swipe-to-dismiss for preview/details, the Android back gesture
