@@ -21,10 +21,9 @@ pub const NONE: &str = "none";
 /// existing indexes pick up the fix without a manual rebuild.
 ///
 /// - 2: PP-OCR keeps spaces between words; scanned PDFs are decoded properly.
-/// - 3: the Android engine reads at 2000 px instead of 3000 (measured on real
-///      photos: 9 of 11 searchable words on a booklet instead of 2). Without
-///      this bump an existing index would keep the text it already has, which
-///      is the text the old size produced.
+/// - 3: the Android engine reads at 2000 px instead of 3000 (on real photos
+///   that is 9 of 11 searchable words on a booklet instead of 2). Without the
+///   bump an existing index keeps the text the old size made.
 pub const OCR_REVISION: u32 = 3;
 
 /// Result of one OCR attempt.
