@@ -2,6 +2,12 @@
   "app": {
     "name": "Kensaku"
   },
+  "nav": {
+    "label": "Навигация",
+    "home": "Главная",
+    "search": "Поиск",
+    "settings": "Настройки"
+  },
   "actions": {
     "close": "Закрыть",
     "cancel": "Отмена",

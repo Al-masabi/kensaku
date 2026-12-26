@@ -25,6 +25,7 @@ import { KeyHintStrip } from "./components/KeyHintStrip";
 import { ContextMenu, ContextMenuItem } from "./components/ContextMenu";
 import { DetailsDialog } from "./components/DetailsDialog";
 import { SearchBar } from "./components/SearchBar";
+import { PhoneNav, type PhoneTab } from "./components/PhoneNav";
 import { CategoryChips } from "./components/CategoryChips";
 import { ResultControls } from "./components/ResultControls";
 import { VirtualGrid } from "./components/VirtualGrid";
@@ -1352,6 +1353,12 @@ function App({ scriptReady }: { scriptReady: number }) {
 
   const noResults = hasQuery && !isCommandMode && displayResults.length === 0;
 
+  /* Phone shell (ANDROID_PLAN.md §5 row 62). The bottom bar replaces the
+     desktop's mouse-and-keyboard chrome, so the same components need one
+     decision in one place: which destination is showing. */
+  const phone = isAndroid();
+  const phoneTab: PhoneTab = hasQuery ? "search" : "home";
+
   return (
     <div
       className="relative flex h-screen w-screen select-none flex-col overflow-hidden bg-bg text-fg"
@@ -1438,14 +1445,18 @@ function App({ scriptReady }: { scriptReady: number }) {
                 resultCount={results.length}
                 total={total}
                 trailing={
-                  <button
-                    type="button"
-                    title={t("settingsTitle")}
-                    onClick={() => openSettings()}
-                    className="btn btn-ghost btn-icon h-9 w-9"
-                  >
-                    <SettingsIcon className="h-4 w-4" strokeWidth={1.75} />
-                  </button>
+                  // A phone reaches Settings from the bottom bar; a second
+                  // gear in the field is desktop muscle memory, not a target.
+                  phone ? undefined : (
+                    <button
+                      type="button"
+                      title={t("settingsTitle")}
+                      onClick={() => openSettings()}
+                      className="btn btn-ghost btn-icon h-9 w-9"
+                    >
+                      <SettingsIcon className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  )
                 }
               />
 
@@ -1683,7 +1694,13 @@ function App({ scriptReady }: { scriptReady: number }) {
              </div>
 
               {toast && (
-                <div role="status" className="pointer-events-none absolute inset-x-0 bottom-12 z-[90] flex justify-center px-4">
+                <div
+                  role="status"
+                  // Clear of the bottom bar on a phone, where the nav owns that edge.
+                  className={`pointer-events-none absolute inset-x-0 z-[90] flex justify-center px-4 ${
+                    phone ? "bottom-[76px]" : "bottom-12"
+                  }`}
+                >
                   <span className="elevated text-center overlay-in !rounded-full px-4 py-2 text-[13px] font-medium text-fg">{toast}</span>
                 </div>
               )}
@@ -1703,6 +1720,22 @@ function App({ scriptReady }: { scriptReady: number }) {
                 setShowSettings(true);
                 setSettingsSection("about");
               }} />
+              {phone && (
+                <PhoneNav
+                  active={phoneTab}
+                  // Home is the empty query with the field out of the way: the
+                  // keyboard must not come back up, or "home" looks like
+                  // "search" with nothing typed.
+                  onHome={() => {
+                    setQuery("");
+                    setCommandOutput(null);
+                    setSelectedPaths(new Set());
+                    inputRef.current?.blur();
+                  }}
+                  onSearch={() => inputRef.current?.focus()}
+                  onSettings={() => openSettings()}
+                />
+              )}
             </>
           )}
         </>

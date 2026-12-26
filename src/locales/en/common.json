@@ -1,5 +1,11 @@
 {
   "app": { "name": "Kensaku" },
+  "nav": {
+    "label": "Main",
+    "home": "Home",
+    "search": "Search",
+    "settings": "Settings"
+  },
   "actions": {
     "close": "Close",
     "cancel": "Cancel",

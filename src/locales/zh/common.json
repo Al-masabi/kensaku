@@ -1,5 +1,11 @@
 {
   "app": { "name": "Kensaku" },
+  "nav": {
+    "label": "主导航",
+    "home": "主页",
+    "search": "搜索",
+    "settings": "设置"
+  },
   "actions": {
     "close": "关闭",
     "cancel": "取消",

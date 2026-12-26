@@ -574,6 +574,48 @@ Not done / not verified:
 - Thumbnails for scanned pages still come from the existing preview path; no
   change was needed for this phase.
 
+### Phase 5 progress — touch-first UI (started 2026-12-22)
+
+The phase is a design pass over the same components (§5 row 62), not a rewrite,
+so it lands in slices that each keep `tsc --noEmit`, `vitest run` and
+`vite build` green (the CI `Web` job runs exactly those three).
+
+Done in slice 1 — **the phone shell**:
+
+1. **Bottom navigation** (`src/components/PhoneNav.tsx`, styles `.phone-nav` /
+   `.phone-nav-item` in `App.css`): Home, Search, Settings as equal columns in
+   the thumb zone, 56 px tall, `aria-current="page"` on the destination being
+   shown, `aria-label` on the landmark. Home clears the query *and blurs the
+   field* — leaving the keyboard up would make "home" look like "search" with
+   nothing typed. It is not padded by `--safe-bottom`: the native window
+   already pads the whole view for the gesture bar (`MainActivity` insets), and
+   a second inset would lift the bar off the edge. Rendered only when
+   `isAndroid()`, and only outside Settings (which owns the full screen and has
+   its own close). The search field's settings gear is hidden on a phone —
+   one destination, one way to reach it.
+2. **Chips without a keyboard** (`CategoryChips`): excluding a category was
+   Alt-click only, which no phone can do. A 500 ms press now excludes, with
+   `pointerup`/`pointerout`/`pointercancel` cancelling so a scroll never
+   toggles anything, and the click that ends a long press is swallowed instead
+   of including the chip again. `aria-pressed` was added; the desktop keeps
+   Alt-click unchanged.
+3. **Touch rules in CSS** (`@media (hover: none)`, pointer media rather than a
+   user-agent test): `.hover-reveal` is visible from the start (a finger never
+   hovers, so anything hover-revealed was invisible), menu rows 44 px, pills
+   and segments 36 px.
+4. **Tests** (10 new, 89 total): `PhoneNav.test.tsx` (three destinations, one
+   handler per tap, only the current destination announced, tap-target class
+   rather than a 32 px `.btn`) and `CategoryChips.test.tsx` (tap, Alt-click,
+   long press excludes once, cancel/leave before the threshold does nothing,
+   `aria-pressed`).
+
+Still open in this phase: bottom sheets for the `@` scope picker and the `/`
+command menu (rows are sized for touch, the containers are still popovers), the
+selection FABs, swipe-to-dismiss for preview/details, the Android back gesture
+(dismiss the top overlay before leaving the app — needs a `MainActivity` hook
+plus a JS event, so it is its own slice), and the phone type scale (body copy is
+still the desktop 13 px).
+
 ## 4. Build and CI (a phase is done only when this passes)
 
 New workflow `.github/workflows/android.yml`:
@@ -672,7 +714,7 @@ sideload identity.
 | **2. Core on mobile** | Data dir via app paths, config, single-Activity window, storage permission flow in setup, desktop-only crates gated (`tray-icon`, `global-shortcut`, `auto-launch`, `interprocess`, `open`, updater) | App launches on emulator; setup flow reachable; workflows green; desktop green. **As-built (2026-12-22):** `ci/android/overlay/…/mob/StoragePlugin.kt` + `src-tauri/src/mob.rs` (`kensaku-mob` plugin) expose `storage_status` / `request_storage` (All Files Access screen on API ≥ 30, app-settings on ≤ 29) and `pick_folder_native` (Kotlin picker → **real filesystem path**, `content://` never reaches the walker); manifest permissions patched by `tools/android-prepare.mjs` (MANAGE_EXTERNAL_STORAGE + legacy flag, idempotent). Data dir on Android = the app's internal storage, `/data/data/com.gochi.kensaku/files/kensaku`; an existing `Android/data/com.gochi.kensaku/files/kensaku` from an older build stays in use where file locks work there, otherwise its config is copied over and the index is rebuilt (`KENSAKU_DATA_DIR` + portable marker still win; shown in Doctor). `StorageScope` banner in SetupModal step 0 + Settings ▸ Indexing. The three phone notes (safe-area insets, desktop chrome hidden, folder picker) implemented. **Permission flow + picker = untested on device**. **Phone-test round 2 (2026-12-22):** (a) TLS downloads fixed — ureq `native-certs` builds an empty root store on Android (rustls-native-certs has no Android CA store); Android now verifies with webpki-roots while desktop keeps the OS store (`Cargo.toml` target-conditional feature; applies to all downloads, SHA-256 checks kept). hf-mirror.com is only a **fallback mirror** after huggingface.co (for regions where HF is blocked); the surfaced error named the mirror because it was the last attempt. (b) A failed OCR download no longer blocks setup — explicit "Skip OCR". (c) Tesseract hidden on Android (no native binary). (d) `FolderPickerActivity` (File-based) is the primary picker — storage root + Download selectable, SAF kept as fallback when storage is unreadable. |
 | **3. Indexing + extraction** | Walker/arena/SQLite/Tantivy up on Android; all pure-Rust extractors (PDF, Office, EPUB/ODT/ODF, RTF, email, parquet, delimited, markdown, text/code); incremental + watcher + WorkManager/foreground service; battery pacing via BatteryManager; crawl modes | Workflows green; **tests** (Rust unit + fixture extraction on host) pass; on-device indexing *documented as untested* unless a device run happens. **Battery pacing (2026-12-22):** `BatteryManager`-backed through `MainActivity.kt`, eco mode paces the open-app scan, proven end to end on the emulator (`dumpsys battery unplug`) — see §3 item 5 |
 | **4. OCR on-device** | `libonnxruntime.so` arm64 in `jniLibs`, `ort` load path, PP-OCRv6 packs, Indra pack, scanned-PDF OCR, thumbnails; Arabic rec pack per the 1b verdict (or Tesseract4Android contingency); graceful degradation when runtime missing | Workflows green (APK contains the .so); OCR engine self-checks in `Doctor`; device behavior listed as untested pending hardware. **As-built (2026-12-22):** the runtime ships as the `onnxruntime-android:1.31.0` Gradle dependency, `ocr.rs` finds it through `/proc/self/maps` with a `dlopen`-by-soname fallback (unit-tested parser), `android.yml` verifies the artifact before the long build and the `.so` inside the APK after it. Packs and device quality remain open — see "Phase 4 progress". **Arabic on-device (2026-12-22):** Tesseract4Android 4.9.0 embedded behind the `mob` plugin, `ara`+`eng` bundled as APK assets, Android default engine = Tesseract, engine choice restored on phones; the emulator job reads one Arabic image and searches its words |
-| **5. Touch-first UI** | Phone layouts, bottom sheets, touch targets, list/grid, previews, details, home, chips/facets with touch include/exclude, themes, safe areas, back gestures, keyboard parity | `bun run test` (vitest) green incl. new RTL-safe component tests; workflows green |
+| **5. Touch-first UI** | Phone layouts, bottom sheets, touch targets, list/grid, previews, details, home, chips/facets with touch include/exclude, themes, safe areas, back gestures, keyboard parity | `bun run test` (vitest) green incl. new RTL-safe component tests; workflows green. **As-built (2026-12-22, slice 1):** bottom navigation (Home/Search/Settings, 56 px, `aria-current`), chips excluded by a 500 ms press where there is no Alt key, `@media (hover: none)` rules so nothing is hover-only, 10 new component tests (89 total) — see "Phase 5 progress". Sheets, FABs, swipe-to-dismiss, the back gesture and the phone type scale are still open |
 | **6. Tile + widget + shortcuts** | Kotlin: two TileServices (Open Kensaku / Pause-Resume indexing), search-bar-shaped button widget (opens app keyboard-focused), static/dynamic shortcuts; replaces tray/hotkey in the settings UI | Workflows green (manifest merges); components smoke-tested via Android lint/unit where possible |
 | **7. Agents** | Local HTTP/MCP server toggle (127.0.0.1, token, off by default), settings panel; CLI/stdio sections hidden on Android | Workflows green; HTTP surface covered by Rust tests (existing `agent` tests run on host) |
 | **8. Arabic** | `ar` locale (10 namespaces), RTL audit, Arabic normalization in tokenizer/folding/fuzzy, Arabic intent keywords, Arabic OCR pack wiring (per 1b verdict), Arabic meaning model wiring (potion-multilingual-128M, item 101b) with an Arabic semantic-jump test, Arabic fixtures | vitest + Rust tests with Arabic fixtures green; workflows green |
