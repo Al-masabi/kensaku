@@ -3,6 +3,7 @@ use crate::config::KensakuConfig;
 use crate::indexer::IndexingStatus;
 use crate::indexer::extract::image::{self, OcrStatus};
 use crate::search::{SearchDispatcher, SearchResponse, SearchResult};
+#[cfg(not(target_os = "android"))]
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -12,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 static CURRENT_SEARCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -592,7 +594,14 @@ pub async fn open_file(path: String, state: State<'_, AppState>) -> Result<(), S
         return Err("Refusing to open a file that is not part of the index".to_string());
     }
     state.indexer.metadata.read().record_open(requested);
-    open::that(&path).map_err(|e| format!("Failed to open file: {}", e))
+    #[cfg(target_os = "android")]
+    {
+        Err("Opening files directly is not supported on Android yet".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        open::that(&path).map_err(|e| format!("Failed to open file: {}", e))
+    }
 }
 
 #[tauri::command]
@@ -604,7 +613,15 @@ pub async fn open_folder(path: String) -> Result<(), String> {
         p.parent().unwrap_or(p)
     };
 
-    open::that(target_dir).map_err(|e| format!("Failed to open folder: {}", e))
+    #[cfg(target_os = "android")]
+    {
+        let _ = target_dir;
+        Err("Opening folders directly is not supported on Android yet".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        open::that(target_dir).map_err(|e| format!("Failed to open folder: {}", e))
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -1167,12 +1184,16 @@ pub async fn save_config(
     if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
         crate::main_window::apply_mode(&window, &config.app_mode);
     }
-    let _ = app.global_shortcut().unregister_all();
-    if config.app_mode == "launcher"
-        && let Ok(sc) = Shortcut::from_str(&config.shortcut)
+    #[cfg(not(target_os = "android"))]
     {
-        let _ = app.global_shortcut().register(sc);
+        let _ = app.global_shortcut().unregister_all();
+        if config.app_mode == "launcher"
+            && let Ok(sc) = Shortcut::from_str(&config.shortcut)
+        {
+            let _ = app.global_shortcut().register(sc);
+        }
     }
+
     Ok(())
 }
 
@@ -1341,12 +1362,16 @@ pub async fn complete_setup(
     // The wizard keeps the window in taskbar mode while it indexes. The
     // frontend applies the chosen mode in `apply_window_mode` when setup
     // closes; here we only register the global shortcut in launcher mode.
-    let _ = app.global_shortcut().unregister_all();
-    if config.app_mode == "launcher"
-        && let Ok(sc) = Shortcut::from_str(&config.shortcut)
+    #[cfg(not(target_os = "android"))]
     {
-        let _ = app.global_shortcut().register(sc);
+        let _ = app.global_shortcut().unregister_all();
+        if config.app_mode == "launcher"
+            && let Ok(sc) = Shortcut::from_str(&config.shortcut)
+        {
+            let _ = app.global_shortcut().register(sc);
+        }
     }
+
 
     Ok(())
 }
@@ -1749,6 +1774,7 @@ pub async fn get_reset_pending() -> Result<bool, String> {
 /// console-subsystem binary on Windows: registered at sign-in it would open a
 /// terminal window that stays for the whole session. Dev builds therefore
 /// refuse to register (see `set_autostart`) and clear stale entries.
+#[cfg(not(target_os = "android"))]
 fn autostart_handle() -> Result<AutoLaunch, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("Could not resolve the Kensaku executable path: {}", e))?;
@@ -1771,11 +1797,22 @@ fn autostart_handle() -> Result<AutoLaunch, String> {
     Ok(handle)
 }
 
-#[tauri::command]
-pub async fn get_autostart() -> Result<bool, String> {
+#[cfg(not(target_os = "android"))]
+fn autostart_is_enabled() -> Result<bool, String> {
     autostart_handle()?
         .is_enabled()
         .map_err(|e| format!("Failed to read autostart state: {}", e))
+}
+
+// Android has no login autostart; the toggle reads off and stays off.
+#[cfg(target_os = "android")]
+fn autostart_is_enabled() -> Result<bool, String> {
+    Ok(false)
+}
+
+#[tauri::command]
+pub async fn get_autostart() -> Result<bool, String> {
+    autostart_is_enabled()
 }
 
 #[tauri::command]
@@ -1789,6 +1826,11 @@ pub async fn set_autostart(enabled: bool) -> Result<(), String> {
         );
         return Ok(());
     }
+    autostart_apply(enabled)
+}
+
+#[cfg(not(target_os = "android"))]
+fn autostart_apply(enabled: bool) -> Result<(), String> {
     let handle = autostart_handle()?;
     let result = if enabled {
         handle.enable()
@@ -1804,11 +1846,21 @@ pub async fn set_autostart(enabled: bool) -> Result<(), String> {
     })
 }
 
+#[cfg(target_os = "android")]
+fn autostart_apply(enabled: bool) -> Result<(), String> {
+    if enabled {
+        Err("Start at sign-in is not available on Android".to_string())
+    } else {
+        Ok(())
+    }
+}
+
 /// Removes autostart entries left behind by dev sessions.
 ///
 /// A previous dev run that completed setup registered the debug binary in
 /// the user's Run key, so every login opened a console window. Dev builds
 /// clear that on startup; release builds never touch it.
+#[cfg(not(target_os = "android"))]
 pub fn self_heal_autostart() {
     if !cfg!(debug_assertions) {
         return;
@@ -2143,6 +2195,9 @@ pub async fn get_thumbnail_data(path: String) -> Result<String, String> {
 /// own update path, so the frontend asks before it lets a download start.
 #[tauri::command]
 pub fn updater_supported() -> bool {
+    if cfg!(target_os = "android") {
+        return false;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return true;
     };

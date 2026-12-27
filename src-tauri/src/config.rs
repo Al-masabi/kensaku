@@ -293,6 +293,41 @@ fn resolve_config_dir(
     }
 }
 
+/// Private, app-owned storage for the index, config and logs.
+///
+/// Android has no `dirs::config_dir()`, and a relative `.kensaku` would resolve
+/// against `/` (read-only). The app's internal `files/` directory is always
+/// writable by the app and needs no permission.
+#[cfg(target_os = "android")]
+const ANDROID_APP_FILES_DIR: &str = "/data/data/com.gochi.kensaku/files";
+
+fn platform_config_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        Some(PathBuf::from(ANDROID_APP_FILES_DIR))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        dirs::config_dir()
+    }
+}
+
+/// Folders indexed by default on Android (shared storage, after the user grants
+/// all-files access). The whole of `/storage/emulated/0` is deliberately not
+/// used: it contains `Android/data` caches and other apps' private files.
+#[cfg(target_os = "android")]
+fn default_watched_dirs() -> Vec<PathBuf> {
+    ["Documents", "Download"]
+        .iter()
+        .map(|d| PathBuf::from("/storage/emulated/0").join(d))
+        .collect()
+}
+
+#[cfg(not(target_os = "android"))]
+fn default_watched_dirs() -> Vec<PathBuf> {
+    dirs::home_dir().into_iter().collect()
+}
+
 fn default_semantic_model() -> String {
     "static".to_string()
 }
@@ -383,10 +418,7 @@ const NAME_SEARCHABLE_SINCE_V6: &[&str] = &[
 
 impl Default for KensakuConfig {
     fn default() -> Self {
-        let mut watched = Vec::new();
-        if let Some(home) = dirs::home_dir() {
-            watched.push(home);
-        }
+        let watched = default_watched_dirs();
 
         let default_excluded_dirs: Vec<String> = vec![
             // Version control
@@ -517,7 +549,7 @@ impl KensakuConfig {
     pub fn config_dir() -> PathBuf {
         let env_dir = std::env::var_os("KENSAKU_DATA_DIR");
         let exe_path = std::env::current_exe().ok();
-        resolve_config_dir(env_dir.as_deref(), exe_path.as_deref(), dirs::config_dir())
+        resolve_config_dir(env_dir.as_deref(), exe_path.as_deref(), platform_config_dir())
     }
 
     pub fn config_path() -> PathBuf {

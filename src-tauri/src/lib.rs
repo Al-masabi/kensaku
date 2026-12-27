@@ -21,13 +21,16 @@ pub mod util;
 use config::KensakuConfig;
 use indexer::IndexerManager;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
+use tauri::Manager;
+#[cfg(not(target_os = "android"))]
+use std::str::FromStr;
+#[cfg(not(target_os = "android"))]
 use tauri::{
-    Manager,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub struct AppState {
@@ -375,7 +378,13 @@ pub fn run() {
         let _ = INSTANCE_LOCK.set(std::sync::Mutex::new(Some(file)));
     }
 
-    let config = KensakuConfig::load();
+    #[allow(unused_mut)]
+    let mut config = KensakuConfig::load();
+    // Android has one full-screen window: no palette, tray or global hotkey.
+    #[cfg(target_os = "android")]
+    {
+        config.app_mode = "app".to_string();
+    }
     crashlog::info(&format!(
         "config loaded: setup_complete={} app_mode={} ocr_enabled={} engine={}",
         config.is_setup_complete, config.app_mode, config.ocr_enabled, config.ocr_engine
@@ -471,12 +480,16 @@ pub fn run() {
         daemon: daemon_client,
     };
 
+    #[cfg(not(target_os = "android"))]
     let shortcut_str = config.shortcut.clone();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
+        .manage(app_state);
+    #[cfg(not(target_os = "android"))]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -486,8 +499,8 @@ pub fn run() {
                     }
                 })
                 .build(),
-        )
-        .manage(app_state)
+        );
+    builder
         .invoke_handler(tauri::generate_handler![
             commands::search,
             commands::legacy_search,
@@ -583,75 +596,79 @@ pub fn run() {
                     .set_app_handle(app.handle().clone());
             }
 
-            // 1. Register global shortcut (e.g. Alt+Space). The summon shortcut
-            // only makes sense in launcher mode; full-app mode stays open.
-            if config.app_mode == "launcher" {
-                if let Ok(shortcut) = Shortcut::from_str(&shortcut_str) {
-                    if let Err(e) = app.global_shortcut().register(shortcut) {
+            #[cfg(not(target_os = "android"))]
+            {
+                // 1. Register global shortcut (e.g. Alt+Space). The summon shortcut
+                // only makes sense in launcher mode; full-app mode stays open.
+                if config.app_mode == "launcher" {
+                    if let Ok(shortcut) = Shortcut::from_str(&shortcut_str) {
+                        if let Err(e) = app.global_shortcut().register(shortcut) {
+                            eprintln!(
+                                "[Kensaku] Could not register global shortcut '{}': {}",
+                                shortcut_str, e
+                            );
+                        }
+                    } else {
                         eprintln!(
-                            "[Kensaku] Could not register global shortcut '{}': {}",
-                            shortcut_str, e
+                            "[Kensaku] Could not parse global shortcut: {}",
+                            shortcut_str
                         );
                     }
-                } else {
-                    eprintln!(
-                        "[Kensaku] Could not parse global shortcut: {}",
-                        shortcut_str
-                    );
                 }
-            }
 
-            // 2. Setup System Tray
-            let show_item = MenuItem::with_id(app, "toggle", "Open Search", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit Kensaku", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+                // 2. Setup System Tray
+                let show_item = MenuItem::with_id(app, "toggle", "Open Search", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "quit", "Quit Kensaku", true, None::<&str>)?;
+                let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
-            // Windows users expect a click on the tray icon to offer the
-            // menu (Open / Quit), and a double-click to open. Elsewhere a
-            // left click toggles the window and the menu is a right click.
-            let mut tray_builder = TrayIconBuilder::with_id("main")
-                .menu(&tray_menu)
-                .show_menu_on_left_click(cfg!(windows))
-                .on_menu_event(move |app, event| match event.id().as_ref() {
-                    "toggle" => main_window::toggle(app),
-                    "quit" => {
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| match event {
-                    // Click fires on press and on release. Acting on both
-                    // toggled twice, so the window opened and closed again.
-                    TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } if !cfg!(windows) => main_window::toggle(tray.app_handle()),
-                    TrayIconEvent::DoubleClick {
-                        button: MouseButton::Left,
-                        ..
-                    } => main_window::show(tray.app_handle()),
-                    _ => {}
-                });
+                // Windows users expect a click on the tray icon to offer the
+                // menu (Open / Quit), and a double-click to open. Elsewhere a
+                // left click toggles the window and the menu is a right click.
+                let mut tray_builder = TrayIconBuilder::with_id("main")
+                    .menu(&tray_menu)
+                    .show_menu_on_left_click(cfg!(windows))
+                    .on_menu_event(move |app, event| match event.id().as_ref() {
+                        "toggle" => main_window::toggle(app),
+                        "quit" => {
+                            app.exit(0);
+                        }
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| match event {
+                        // Click fires on press and on release. Acting on both
+                        // toggled twice, so the window opened and closed again.
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } if !cfg!(windows) => main_window::toggle(tray.app_handle()),
+                        TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        } => main_window::show(tray.app_handle()),
+                        _ => {}
+                    });
 
-            // On Windows, pick the initial tray icon that matches the app theme so
-            // the icon is visible on both light and dark taskbars.  Other platforms
-            // keep the default window icon (Tauri picks the best size automatically).
-            #[cfg(windows)]
-            {
-                let icon_bytes = tray_icon::tray_icon_bytes(&config.theme);
-                if let Some(icon) =
-                    tray_icon::decode_png(icon_bytes).or_else(|| app.default_window_icon().cloned())
+                // On Windows, pick the initial tray icon that matches the app theme so
+                // the icon is visible on both light and dark taskbars.  Other platforms
+                // keep the default window icon (Tauri picks the best size automatically).
+                #[cfg(windows)]
                 {
-                    tray_builder = tray_builder.icon(icon);
+                    let icon_bytes = tray_icon::tray_icon_bytes(&config.theme);
+                    if let Some(icon) =
+                        tray_icon::decode_png(icon_bytes).or_else(|| app.default_window_icon().cloned())
+                    {
+                        tray_builder = tray_builder.icon(icon);
+                    }
                 }
-            }
-            #[cfg(not(windows))]
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
-            }
+                #[cfg(not(windows))]
+                if let Some(icon) = app.default_window_icon() {
+                    tray_builder = tray_builder.icon(icon.clone());
+                }
 
-            let _ = tray_builder.build(app);
+                let _ = tray_builder.build(app);
+
+            }
 
             // 3. Launcher mode starts in the background (tray, watcher and
             // indexer only); the window is created by the first toggle
@@ -670,6 +687,7 @@ pub fn run() {
 
             // A dev session may have registered the debug binary for
             // sign-in; that would open a console at every login.
+            #[cfg(not(target_os = "android"))]
             commands::self_heal_autostart();
 
             Ok(())
