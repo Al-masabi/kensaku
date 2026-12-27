@@ -66,7 +66,12 @@ jobs:
         run: python3 tools/android/patch-manifest.py
 
       - name: Build debug APK (arm64)
-        run: bun run tauri android build --debug --apk --target aarch64
+        # Tee the full output so a failure can be read from the uploaded
+        # artifact even when the step log itself is not downloadable.
+        shell: bash
+        run: |
+          set -o pipefail
+          bun run tauri android build --debug --apk --target aarch64 2>&1 | tee android-build.log
 
       - name: Locate APK
         id: apk
@@ -74,6 +79,22 @@ jobs:
           apk=$(find src-tauri/gen/android -path '*outputs/apk*' -name '*.apk' | head -n 1)
           test -n "$apk" || { echo "No APK produced"; exit 1; }
           echo "path=$apk" >> "$GITHUB_OUTPUT"
+
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          mkdir -p diagnostics
+          test -f android-build.log && cp android-build.log diagnostics/ || true
+          grep -rh "^error\|error\[E\|error:" android-build.log | head -200 > diagnostics/errors.txt || true
+          find src-tauri/gen/android -name "*.log" -path "*build*" -exec cp --parents {} diagnostics/ \; 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-build-diagnostics
+          path: diagnostics/
+          retention-days: 7
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
