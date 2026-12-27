@@ -87,10 +87,13 @@ jobs:
         shell: bash
         run: |
           test -f android-build.log || exit 0
-          { grep -E -A3 '^error|^ *error(\[|:)' android-build.log | head -60; echo "--- log tail ---"; tail -n 25 android-build.log; } \
-            | tr -d '\r' | awk '{ printf "%s \342\217\216 ", $0 } NR % 4 == 0 { printf "\n" }' \
-            | sed '/^$/d' | head -40 \
-            | while IFS= read -r line; do echo "::error title=Android build::${line}"; done
+          sed 's/\x1b\[[0-9;]*m//g' android-build.log | tr -d '\r' > clean.log
+          # One annotation per unique error and per location, so the list is
+          # complete and readable through the checks API.
+          grep -aE '^error(\[E[0-9]+\])?:' clean.log | sort -u | head -30 \
+            | while IFS= read -r line; do echo "::error title=Android build error::${line}"; done
+          grep -aE -- '-->' clean.log | sed 's/^ *//' | sort -u | head -30 \
+            | while IFS= read -r line; do echo "::error title=Android build location::${line}"; done
 
       - name: Collect failure diagnostics
         if: failure()

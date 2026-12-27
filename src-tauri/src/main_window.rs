@@ -98,8 +98,11 @@ const BUSY_RETRY_DELAYS: [std::time::Duration; 3] = [
 
 fn present(window: &WebviewWindow) {
     let _ = window.show();
-    let _ = window.unminimize();
-    let _ = window.set_focus();
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
 }
 
 fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -118,10 +121,15 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = crate::config::KensakuConfig::load();
     let in_setup = !config.is_setup_complete;
     let launcher = !in_setup && config.app_mode != "app";
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Kensaku")
         .inner_size(920.0, 640.0)
         .min_inner_size(720.0, 520.0)
+        .visible(false);
+    // Window chrome (frameless, palette, taskbar, workspaces) is desktop-only.
+    // Android has a single full-screen activity and these calls do not exist.
+    #[cfg(not(target_os = "android"))]
+    let builder = builder
         .decorations(!launcher)
         .transparent(launcher)
         .always_on_top(launcher)
@@ -129,9 +137,9 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .visible_on_all_workspaces(launcher)
         .center()
         .shadow(true)
-        .resizable(true)
-        .visible(false)
-        .build()?;
+        .resizable(true);
+    let _ = launcher;
+    let window = builder.build()?;
 
     // Closing the window hides it and keeps the app running in the tray.
     //
@@ -166,6 +174,10 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 /// Applies the parts of `app_mode` that can change on a live window. App mode
 /// gets native decorations (title bar, minimize/close) so it behaves like a
 /// normal desktop window; launcher mode stays frameless.
+#[cfg(target_os = "android")]
+pub fn apply_mode(_window: &WebviewWindow, _app_mode: &str) {}
+
+#[cfg(not(target_os = "android"))]
 pub fn apply_mode(window: &WebviewWindow, app_mode: &str) {
     // While the setup wizard is up, the window stays an ordinary app window
     // whatever mode is configured: a frameless, off-taskbar, always-on-top
