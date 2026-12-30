@@ -1,3 +1,4 @@
+use super::pdf_rtl;
 use lopdf::Document;
 use std::path::Path;
 
@@ -42,7 +43,13 @@ pub fn extract_pdf(path: &Path, max_bytes: usize) -> Option<PdfExtractResult> {
                 full_text.push_str("\n... [content truncated at limit]");
                 break;
             }
-            if let Ok(page_text) = doc.extract_text(&[*page_num]) {
+            let page_text = match doc.extract_text(&[*page_num]) {
+                Ok(text) if !pdf_rtl::has_rtl(&text) => Some(text),
+                Ok(text) => pdf_rtl::page_text(&doc, *page_num).or(Some(text)),
+                // One unreadable font fails the whole page there.
+                Err(_) => pdf_rtl::page_text(&doc, *page_num),
+            };
+            if let Some(page_text) = page_text {
                 let trimmed = page_text.trim();
                 if !trimmed.is_empty() {
                     if !full_text.is_empty() {

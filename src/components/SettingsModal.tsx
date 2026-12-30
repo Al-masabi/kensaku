@@ -33,10 +33,13 @@ import { useTheme } from "../hooks/useTheme";
 import { useLanguage } from "../hooks/useLanguage";
 import type { SupportedLanguage } from "../i18n";
 import { useStats } from "../hooks/useStats";
+import { isAndroid } from "../lib/platform";
 import { Card, Field, Switch, Stepper, SectionHeader, reasonFrom } from "./settings/kit";
 import { WindowModePicker } from "./WindowModePicker";
+import { StorageScope } from "./StorageScope";
 import { OcrField } from "./settings/ocr";
 import { StatsForNerds } from "./settings/stats";
+import { BootTimings } from "./settings/boot";
 import { DoctorSection } from "./settings/doctor";
 import { ModelFilesCard } from "./settings/models";
 import { formatBytes, formatComma } from "../lib/format";
@@ -170,10 +173,16 @@ export function Settings({ onClose, initialSection, onConfigSaved }: SettingsPro
   };
 
   return (
-    <div className="fade-in absolute inset-0 z-40 flex bg-bg">
-      <nav data-tauri-drag-region className="relative z-10 flex w-[200px] shrink-0 flex-col overflow-y-auto px-3 pb-3 pt-5">
-        <p data-tauri-drag-region className="t-title px-3 pb-4 text-fg">{t("title")}</p>
-        <div className="flex flex-col gap-0.5">
+    <div
+      className="fade-in absolute inset-0 z-40 flex flex-col bg-bg md:flex-row"
+      style={{ paddingTop: "var(--safe-top)", paddingBottom: "var(--safe-bottom)" }}
+    >
+      <nav
+        data-tauri-drag-region
+        className="relative z-10 flex w-full shrink-0 flex-col overflow-hidden px-3 pb-2 pt-3 md:w-[200px] md:pb-3 md:pt-5"
+      >
+        <p data-tauri-drag-region className="t-title px-3 pb-3 text-fg md:pb-4">{t("title")}</p>
+        <div className="flex gap-0.5 overflow-x-auto pb-1 md:flex-col md:overflow-x-visible md:pb-0">
           {SECTIONS.map((s) => {
             const active = section === s.id;
             const Icon = s.icon;
@@ -183,7 +192,7 @@ export function Settings({ onClose, initialSection, onConfigSaved }: SettingsPro
                 type="button"
                 onClick={() => setSection(s.id)}
                 aria-current={active ? "page" : undefined}
-                className={`relative flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-[13px] transition-colors duration-150 ${
+                className={`relative flex h-8 w-auto shrink-0 items-center gap-2.5 whitespace-nowrap rounded-control px-2.5 text-[13px] transition-colors duration-150 md:w-full ${
                   active ? "control font-medium text-fg" : "text-muted hover:text-fg"
                 }`}
               >
@@ -195,7 +204,7 @@ export function Settings({ onClose, initialSection, onConfigSaved }: SettingsPro
         </div>
       </nav>
 
-      <main className="surface relative z-10 m-2 ml-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-sheet">
+      <main className="surface relative z-10 m-2 mt-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-sheet md:ml-0">
         <button
           type="button"
           title={t("close")}
@@ -215,12 +224,12 @@ export function Settings({ onClose, initialSection, onConfigSaved }: SettingsPro
         </div>
 
         <footer className="relative z-10 flex shrink-0 flex-col gap-2 pb-3">
-          <div className="control mx-auto flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5">
-            <span className="flex items-center gap-2 pr-2 text-[12px] text-muted">
+          <div className="control mx-auto flex max-w-full items-center gap-1 rounded-full py-1.5 pl-3 pr-1.5 md:gap-2 md:pl-4">
+            <span className="flex items-center gap-2 whitespace-nowrap pr-1 text-[12px] text-muted md:pr-2">
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors ${dirty ? "bg-warning" : "bg-success/70"}`} />
               {dirty ? t("footer.unsaved") : saved ? t("footer.saved") : t("footer.upToDate")}
             </span>
-            <button type="button" onClick={() => handleSave(true)} disabled={saving || !config} className="btn btn-ghost h-8 !rounded-full px-3 text-[12px]">
+            <button type="button" onClick={() => handleSave(true)} disabled={saving || !config} className="btn btn-ghost h-8 whitespace-nowrap !rounded-full px-2 text-[12px] md:px-3">
               <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
               {t("footer.saveReindex")}
             </button>
@@ -259,7 +268,14 @@ function renderSection(
     case "general":
       return <GeneralSection config={config} setConfig={setConfig} />;
     case "folders":
-      return <FoldersSection config={config} setConfig={setConfig} />;
+      return (
+        <>
+          <div className="mb-5">
+            <StorageScope compact />
+          </div>
+          <FoldersSection config={config} setConfig={setConfig} />
+        </>
+      );
     case "exclusions":
       return <ExclusionsSection config={config} setConfig={setConfig} />;
     case "search":
@@ -273,6 +289,7 @@ function renderSection(
       return (
         <>
           <DoctorSection />
+          <BootTimings />
           <StatsForNerds />
           <BetaSection config={config} setConfig={setConfig} />
         </>
@@ -300,7 +317,11 @@ function SectionShell({ section, children }: { section: SectionId; children: Rea
     <div key={section} className="section-enter">
       <SectionHeader
         title={t(`meta.${section}.title`)}
-        description={t(`meta.${section}.description`)}
+        description={t(
+          section === "general" && isAndroid()
+            ? "meta.general.descriptionMobile"
+            : `meta.${section}.description`,
+        )}
       />
       {children}
     </div>
@@ -436,6 +457,9 @@ function GeneralSection({
         </div>
       </Card>
 
+      {/* Window behaviour and the summon shortcut are desktop-only: the
+          phone is always one normal window (phone-test bug 1/4). */}
+      {!isAndroid() && (
       <Card title={t("window.title")}>
         <div className="space-y-3 px-4 py-3.5">
           <div className="space-y-0.5">
@@ -472,7 +496,9 @@ function GeneralSection({
           />
         </Field>
       </Card>
+      )}
 
+      {!isAndroid() && (
       <Card title={t("invocation.title")}>
         <Field
           label={t("invocation.shortcut")}
@@ -525,6 +551,7 @@ function GeneralSection({
           </p>
         )}
       </Card>
+      )}
     </>
   );
 }
@@ -626,30 +653,32 @@ function FoldersSection({
           </div>
         ))}
 
-        {/* Drop zone */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            e.currentTarget.classList.add("border-accent", "text-fg");
-          }}
-          onDragLeave={(e) => {
-            e.currentTarget.classList.remove("border-accent", "text-fg");
-          }}
-          onDrop={async (e) => {
-            e.preventDefault();
-            e.currentTarget.classList.remove("border-accent", "text-fg");
-            const paths: string[] = [];
-            for (const item of Array.from(e.dataTransfer.files)) {
-              const p = (item as File & { path?: string }).path;
-              if (p) paths.push(p);
-            }
-            if (paths.length === 0 && input.trim()) paths.push(input.trim());
-            addDropped(paths);
-          }}
-          className="mx-4 my-2.5 flex h-16 items-center justify-center rounded-control border border-dashed border-line text-[11px] text-subtle transition-colors duration-150"
-        >
-          {t("folders.drop")}
-        </div>
+        {/* Drop zone: there is nothing to drag from on a phone. */}
+        {!isAndroid() && (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.currentTarget.classList.add("border-accent", "text-fg");
+            }}
+            onDragLeave={(e) => {
+              e.currentTarget.classList.remove("border-accent", "text-fg");
+            }}
+            onDrop={async (e) => {
+              e.preventDefault();
+              e.currentTarget.classList.remove("border-accent", "text-fg");
+              const paths: string[] = [];
+              for (const item of Array.from(e.dataTransfer.files)) {
+                const p = (item as File & { path?: string }).path;
+                if (p) paths.push(p);
+              }
+              if (paths.length === 0 && input.trim()) paths.push(input.trim());
+              addDropped(paths);
+            }}
+            className="mx-4 my-2.5 flex h-16 items-center justify-center rounded-control border border-dashed border-line text-[11px] text-subtle transition-colors duration-150"
+          >
+            {t("folders.drop")}
+          </div>
+        )}
 
         <div className="flex gap-1.5 border-t border-line p-3">
           <input
@@ -843,7 +872,7 @@ function SearchSection({
       <Card title={t("search.results")}>
         <Field
           label={t("search.showThumbnails")}
-          description={t("search.showThumbnailsDescription")}
+          description={t(isAndroid() ? "search.showThumbnailsDescriptionMobile" : "search.showThumbnailsDescription")}
         >
           <Switch
             checked={config.show_thumbnails ?? true}
@@ -889,6 +918,7 @@ function SearchSection({
 
       <Card title={t("search.background")}>
         <Field
+          stack
           label={t("search.crawlMode")}
           description={t("search.crawlModeDescription")}
         >
@@ -995,7 +1025,7 @@ function SearchSection({
       </Card>
 
       <Card title={t("search.queryLanguage")}>
-        <div className="grid grid-cols-2 gap-x-8 px-4 py-2.5">
+        <div className="grid grid-cols-1 gap-x-8 px-4 py-2.5 md:grid-cols-2">
           {CHEATSHEET.map(([token, key], idx) => (
             <div
               key={token}
@@ -1046,11 +1076,11 @@ function AiSection({ config, setConfig }: { config: KensakuConfig; setConfig: Re
           <span className="font-mono text-[11px] text-muted">—</span>
         </Field>
         <Field label={t("ai.vector")} description={t("ai.vectorDescription")}>
-          <span className="font-mono text-[11px] text-muted">{formatBytes(stats?.index?.vector_bytes ?? 0)}</span>
+          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted">{formatBytes(stats?.index?.vector_bytes ?? 0)}</span>
         </Field>
         <Field label={t("ai.readiness")} description={t("ai.readinessDescription")}>
           <span
-            className={`font-mono text-[11px] ${
+            className={`shrink-0 whitespace-nowrap font-mono text-[11px] ${
               stats?.runtime?.semantic_ready ? "text-success" : "text-warning"
             }`}
           >
@@ -1708,7 +1738,7 @@ function AboutSection({
             </p>
             <p className="font-mono text-[11px] text-subtle">{version}</p>
             <p className="mt-1 text-[11px] text-subtle">
-              {t("about.autoUpdate")}
+              {!isAndroid() && t("about.autoUpdate")}
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -1723,6 +1753,10 @@ function AboutSection({
           </div>
         </div>
 
+        {/* Android never installs desktop releases (phone-test bug 4):
+            no auto-update toggles, no update check. */}
+        {!isAndroid() && (
+        <>
         <Field
           label={t("about.autoUpdateSetting")}
           description={t("about.autoUpdateSettingDesc")}
@@ -1747,9 +1781,12 @@ function AboutSection({
             }
           />
         </Field>
+        </>
+        )}
 
         <div className="flex items-center justify-between border-t border-line px-4 py-3">
           <div className="flex items-center gap-2">
+            {!isAndroid() && (
             <button
               type="button"
               onClick={checkUpdatesNow}
@@ -1761,6 +1798,7 @@ function AboutSection({
               />
               {checking ? t("about.checking") : t("about.checkUpdates")}
             </button>
+            )}
             <button
               type="button"
               onClick={() => openGitHubBugReport()}
@@ -1782,7 +1820,7 @@ function AboutSection({
       </Card>
 
       {/* Live In-App Update Card */}
-      {updaterError && (
+      {!isAndroid() && updaterError && (
         <div className="rounded-control border border-warning/40 bg-elevated p-4">
           <div className="flex items-start gap-2.5">
             <AlertCircle className="h-4 w-4 shrink-0 text-warning mt-0.5" />
@@ -1802,7 +1840,7 @@ function AboutSection({
         </div>
       )}
 
-      {updateInfo && !updaterError && (
+      {!isAndroid() && updateInfo && !updaterError && (
         <Card title={t("about.updateAvailable", { version: updateInfo.latest_version })}>
           <div className="p-4 space-y-3">
             {!updateInfo.has_update ? (

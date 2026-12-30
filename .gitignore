@@ -109,3 +109,7 @@ scratch/
 src-tauri/onnxruntime.dll
 src-tauri/libonnxruntime.dylib
 src-tauri/libonnxruntime.so
+
+# Arabic OCR spike outputs (CI artifact)
+tools/arabic-ocr-spike/out/
+__pycache__/

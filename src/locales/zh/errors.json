@@ -1,5 +1,7 @@
 {
   "copyPath": "无法复制路径",
   "saveSettings": "保存设置失败：{{error}}",
-  "unknown": "未知错误"
+  "unknown": "未知错误",
+  "openNoApp": "设备上没有可打开此文件的应用",
+  "openMissing": "文件已不存在"
 }

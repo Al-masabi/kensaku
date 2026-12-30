@@ -1,0 +1,115 @@
+package com.gochi.kensaku
+
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.ColorStateList
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
+import android.system.Os
+import android.util.Log
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.FrameLayout
+import android.widget.ProgressBar
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.gochi.kensaku.mob.AppTheme
+import com.gochi.kensaku.mob.IndexWork
+
+/**
+ * Replaces the template activity to cover two gaps:
+ *
+ *  - The Rust core opens its indexes before it creates the webview, so the
+ *    activity used to be an empty window meanwhile. It shows a native loading
+ *    screen instead; wry swaps it out with `setContentView(webview)`.
+ *  - The app draws edge to edge, and `env(safe-area-inset-*)` only reports
+ *    display cutouts on many WebView versions, so the UI slid under the status
+ *    bar. The system bars and the keyboard are padded natively instead, and
+ *    the insets are consumed so CSS never adds them a second time.
+ */
+class MainActivity : TauriActivity() {
+
+  private val batteryReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: android.content.Context?, intent: Intent?) {
+      if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
+      val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+      val onBattery = status != BatteryManager.BATTERY_STATUS_CHARGING &&
+        status != BatteryManager.BATTERY_STATUS_FULL
+      Os.setenv("KENSAKU_ANDROID_ON_BATTERY", onBattery.toString(), true)
+    }
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    Log.i("KensakuBoot", "activity created")
+    exportLaunchTimes()
+    AppTheme.apply(this)
+    // Read by `android_files_dir` in config.rs, so these must be set before
+    // super.onCreate starts Rust.
+    Os.setenv("KENSAKU_ANDROID_FILES_DIR", filesDir.path, true)
+    getExternalFilesDir(null)?.let { Os.setenv("KENSAKU_ANDROID_EXTERNAL_DIR", it.path, true) }
+    super.onCreate(savedInstanceState)
+    val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    val initialBattery = if (Build.VERSION.SDK_INT >= 33) {
+      registerReceiver(batteryReceiver, batteryFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+    } else {
+      registerReceiver(batteryReceiver, batteryFilter)
+    }
+    batteryReceiver.onReceive(this, initialBattery)
+    IndexWork.schedule(applicationContext)
+    setContentView(loadingView())
+    ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
+      val bars = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or
+          WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime()
+      )
+      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      WindowInsetsCompat.CONSUMED
+    }
+  }
+
+  /** For the startup timings on the Health page; read in crashlog.rs. */
+  private fun exportLaunchTimes() {
+    val now = SystemClock.elapsedRealtime()
+    val requested =
+      if (Build.VERSION.SDK_INT >= 33) Process.getStartRequestedElapsedRealtime()
+      else Process.getStartElapsedRealtime()
+    // A process that was already alive (background work) did not start for this
+    // launch, so the wait begins with the activity.
+    val start = if (now - requested in 0..30_000) requested else now
+    Os.setenv("KENSAKU_ANDROID_START_MS", start.toString(), true)
+    Os.setenv("KENSAKU_ANDROID_ACTIVITY_MS", now.toString(), true)
+  }
+
+  override fun onDestroy() {
+    runCatching { unregisterReceiver(batteryReceiver) }
+    super.onDestroy()
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    Log.i("KensakuBoot", "webview created")
+    // A webview is white until its first paint.
+    webView.setBackgroundColor(AppTheme.background(this))
+  }
+
+  private fun loadingView(): FrameLayout {
+    val spinner = ProgressBar(this)
+    val tint = if (AppTheme.isDark(this)) 0xFFE8E8EC.toInt() else 0xFF3A3A40.toInt()
+    spinner.indeterminateTintList = ColorStateList.valueOf(tint)
+    val size = (32 * resources.displayMetrics.density).toInt()
+    return FrameLayout(this).apply {
+      layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+      )
+      setBackgroundColor(AppTheme.background(this@MainActivity))
+      addView(spinner, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+    }
+  }
+}

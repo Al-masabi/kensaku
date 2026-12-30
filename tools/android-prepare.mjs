@@ -1,0 +1,183 @@
+// Prepares the Android project for a build (ANDROID_PLAN.md §4).
+//
+// `src-tauri/gen/android/` is generated (the repo's .gitignore excludes it) by
+// `tauri android init` from the CLI template pinned in bun.lock, then the
+// committed customization layer is applied on top:
+//
+//   ci/android/overlay/**        -> src-tauri/gen/android/**   (recursive copy)
+//   ci/android/debug.keystore    -> src-tauri/gen/android/keystore/debug.keystore
+//
+// The overlay currently carries the fixed debug signing config; later Android
+// phases add Kotlin (Quick Settings tiles, widget) and manifest entries here.
+// Idempotent: skips `tauri android init` when gen/android already exists.
+
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const genAndroid = join(repoRoot, "src-tauri", "gen", "android");
+const overlay = join(repoRoot, "ci", "android", "overlay");
+const keystore = join(repoRoot, "ci", "android", "debug.keystore");
+
+function copyTree(from, to) {
+  for (const entry of readdirSync(from)) {
+    const src = join(from, entry);
+    const dst = join(to, entry);
+    if (statSync(src).isDirectory()) {
+      mkdirSync(dst, { recursive: true });
+      copyTree(src, dst);
+    } else {
+      cpSync(src, dst);
+    }
+  }
+}
+
+if (!existsSync(join(genAndroid, "app"))) {
+  console.log("[android-prepare] generating src-tauri/gen/android via tauri android init");
+  const init = spawnSync(
+    "npx",
+    ["tauri", "android", "init", "--ci", "--skip-targets-install"],
+    { cwd: repoRoot, stdio: "inherit" },
+  );
+  if (init.status !== 0) {
+    console.error("[android-prepare] tauri android init failed");
+    process.exit(init.status ?? 1);
+  }
+} else {
+  console.log("[android-prepare] src-tauri/gen/android already exists; skipping init");
+}
+
+if (!existsSync(join(genAndroid, "app"))) {
+  console.error("[android-prepare] gen/android is still missing after init");
+  process.exit(1);
+}
+
+console.log("[android-prepare] applying ci/android/overlay");
+copyTree(overlay, genAndroid);
+
+// Patch the generated manifest with the Kensaku storage scope
+// (ANDROID_PLAN.md §3 "Phase 2 notes"). Marker-based → idempotent.
+const manifestPath = join(genAndroid, "app", "src", "main", "AndroidManifest.xml");
+if (!existsSync(manifestPath)) {
+  console.error("[android-prepare] AndroidManifest.xml missing after init");
+  process.exit(1);
+}
+let manifest = readFileSync(manifestPath, "utf8");
+if (!manifest.includes("android.permission.MANAGE_EXTERNAL_STORAGE")) {
+  const perms = [
+    "    <!-- Kensaku storage scope (ANDROID_PLAN.md §3): primary = All Files Access (sideload APK) -->",
+    '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
+    '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+    '    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
+    '    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
+    '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
+    "",
+  ].join("\n");
+  const anchor = '    <uses-permission android:name="android.permission.INTERNET" />';
+  if (!manifest.includes(anchor)) {
+    console.error("[android-prepare] manifest anchor not found; cannot add permissions");
+    process.exit(1);
+  }
+  manifest = manifest.replace(anchor, `${anchor}\n${perms}`);
+  console.log("[android-prepare] added storage permissions to AndroidManifest.xml");
+}
+if (!manifest.includes("android:requestLegacyExternalStorage")) {
+  manifest = manifest.replace(
+    "<application",
+    '<application\n        android:requestLegacyExternalStorage="true"',
+    1,
+  );
+  console.log("[android-prepare] enabled requestLegacyExternalStorage (API 29)");
+}
+// Register the app's File-based folder picker (StoragePlugin launches it;
+// the SAF tree picker hides the storage root and Download — phone-test bug 4).
+if (!manifest.includes("com.gochi.kensaku.mob.FolderPickerActivity")) {
+  const activity =
+    '    <activity android:name="com.gochi.kensaku.mob.FolderPickerActivity"' +
+    ' android:exported="false"' +
+    ' android:configChanges="orientation|screenSize|keyboardHidden" />';
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${activity}`);
+  console.log("[android-prepare] registered FolderPickerActivity");
+}
+// Read-only FileShareProvider: turns paths into content:// URIs so ACTION_VIEW
+// intents can hand files to other apps (phone-test bug 7 — raw file:// is
+// rejected and nothing opened). Serves only /storage and the app's own data.
+// The authority must differ from the template's androidx FileProvider
+// (`${applicationId}.fileprovider`): Android keeps only one provider per
+// authority, and which one won depended on manifest order.
+if (!manifest.includes("com.gochi.kensaku.mob.FileShareProvider")) {
+  const provider =
+    "    <provider\n" +
+    '        android:name="com.gochi.kensaku.mob.FileShareProvider"\n' +
+    '        android:authorities="com.gochi.kensaku.share"\n' +
+    '        android:exported="false"\n' +
+    '        android:grantUriPermissions="true" />';
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${provider}`);
+  console.log("[android-prepare] registered FileShareProvider");
+}
+// Debug-only open probe for the emulator smoke test (inert on release builds).
+// WorkManager's foreground worker is a long-running data-sync operation on
+// Android 10+, with a visible ongoing notification while Rust reconciles.
+for (const permission of [
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+]) {
+  if (!manifest.includes(`android:name="${permission}"`)) {
+    manifest = manifest.replace(
+      '    <uses-permission android:name="android.permission.INTERNET" />',
+      `    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="${permission}" />`,
+    );
+  }
+}
+if (!manifest.includes("xmlns:tools=")) {
+  manifest = manifest.replace("<manifest", '<manifest xmlns:tools="http://schemas.android.com/tools"');
+}
+if (!manifest.includes("androidx.work.impl.foreground.SystemForegroundService")) {
+  const foregroundService =
+    '    <service android:name="androidx.work.impl.foreground.SystemForegroundService"' +
+    ' android:foregroundServiceType="dataSync" tools:node="merge" />';
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${foregroundService}`);
+}
+
+if (!manifest.includes("com.gochi.kensaku.mob.OpenProbeActivity")) {
+  const probe =
+    '    <activity android:name="com.gochi.kensaku.mob.OpenProbeActivity"' +
+    ' android:exported="true"' +
+    ' android:theme="@android:style/Theme.NoDisplay" />';
+  manifest = manifest.replace(/<application(\s[^>]*)?>/, (tag) => `${tag}\n${probe}`);
+  console.log("[android-prepare] registered OpenProbeActivity");
+}
+writeFileSync(manifestPath, manifest);
+
+// The launch window is drawn from the theme before any app code runs. Give it
+// the app's background (light and night) instead of the Material default.
+for (const variant of ["values", "values-night"]) {
+  const themesPath = join(genAndroid, "app", "src", "main", "res", variant, "themes.xml");
+  const themes = readFileSync(themesPath, "utf8");
+  if (themes.includes("kensaku_background")) continue;
+  const patched = themes.replace(
+    /<style name="Theme\.[^>]*[^/]>/,
+    (tag) =>
+      `${tag}\n        <item name="android:windowBackground">@color/kensaku_background</item>`,
+  );
+  if (patched === themes) {
+    console.error(`[android-prepare] no theme to patch in ${variant}/themes.xml`);
+    process.exit(1);
+  }
+  writeFileSync(themesPath, patched);
+  console.log(`[android-prepare] set the launch background in ${variant}/themes.xml`);
+}
+
+mkdirSync(join(genAndroid, "keystore"), { recursive: true });
+cpSync(keystore, join(genAndroid, "keystore", "debug.keystore"));
+console.log("[android-prepare] installed fixed debug keystore");

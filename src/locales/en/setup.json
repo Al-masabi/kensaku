@@ -7,10 +7,20 @@
     "found": "found it.",
     "search": "to search."
   },
+  "storage": {
+    "title": "Storage access",
+    "lead": "Kensaku indexes files on this device only — nothing leaves the phone. Grant All files access so the indexer can read your documents.",
+    "grant": "Grant access",
+    "grantedAllFiles": "All files access granted — the indexer can read shared storage.",
+    "grantedLegacy": "Storage permission granted — the indexer can read shared storage.",
+    "notGranted": "Not granted — indexing cannot read shared storage yet.",
+    "grantError": "Could not open the system screen: {{error}}"
+  },
   "done": {
     "title": "You're ready to search.",
     "pressShortcut": "Press <kbd>{{shortcut}}</kbd> anywhere to open Kensaku.",
     "openFromTaskbar": "Find Kensaku in your taskbar or Dock anytime.",
+    "openFromAppsMobile": "Open Kensaku from your app list anytime.",
     "closingNote": "Esc or clicking outside hides the window — Kensaku keeps running in the tray.",
     "quitNote": "Closing the window quits Kensaku. Your index is saved, next launch is instant.",
     "files": "Files",
@@ -56,6 +66,9 @@
     "pathPlaceholder": "Or type a path — ~ works, commas separate several",
     "addFolder": "Add folder",
     "pickerUnavailable": "Folder picker unavailable here — type a path below instead. ({{error}})",
+    "pickerTitle": "Select folder",
+    "pickerUse": "Use this folder",
+    "pickerCancel": "Cancel",
     "folderNotFound": "Folder not found: {{path}}",
     "notDirectory": "Not a folder: {{path}}",
     "validationFailed": "Could not validate folder: {{path}}"
@@ -100,8 +113,9 @@
   "footer": {
     "folders_one": "{{count}} folder",
     "folders_other": "{{count}} folders",
-    "staysLocal": "Everything stays on this computer.",
-    "downloadToContinue": "Download {{engine}} to continue.",
+    "staysLocal": "Everything stays on this device.",
+    "skipOcr": "Skip OCR",
+    "skipOcrHint": "OCR isn't ready — you can continue without it and set it up later in Settings.",
     "back": "Back",
     "continue": "Continue",
     "startIndexing": "Start indexing"

@@ -146,6 +146,10 @@ struct ExtractedWork {
 /// just repeats the same cost on every launch.
 const MAX_EXTRACTION_ATTEMPTS: u32 = 3;
 
+/// Raise when `extract::pdf` gives different text for the same file.
+/// 1: Arabic and Hebrew in reading order.
+const PDF_TEXT_REVISION: &str = "1";
+
 fn fnv_hash(data: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in data.as_bytes() {
@@ -443,7 +447,9 @@ impl IndexerManager {
         };
         let content_rebuilt = content_index.as_ref().is_some_and(|index| index.rebuilt);
 
+        crate::crashlog::boot_mark("full-text index open");
         let metadata_store = Arc::new(RwLock::new(MetadataStore::new()));
+        crate::crashlog::boot_mark("metadata loaded");
         let unit_store = Arc::new(RwLock::new(UnitStore::new(EMBEDDING_DIM)));
         let visual_store = Arc::new(RwLock::new(crate::embed::visual::VisualStore::new(
             crate::embed::visual::VISUAL_DIM,
@@ -459,31 +465,36 @@ impl IndexerManager {
         let semantic_enabled = config.semantic_enabled;
 
         // Discard semantic units produced by a different embedding model; the
-        // embedding worker re-queues every node once it starts.
+        // embedding worker re-queues every node once it starts. The table is
+        // only loaded when there are units to compare against it.
         if semantic_enabled && let Some(db) = metadata_store.read().db() {
-            let expected_model_id = ModelRegistry::global().model_id;
             match db.units_model_id() {
-                Ok(Some(existing_model_id)) if existing_model_id != expected_model_id => {
-                    match db.reset_semantic_index() {
-                        Ok(()) => {
-                            unit_store.write().clear();
-                            log::info!(
-                                "[Kensaku] Semantic model changed (units id {} -> {}); reset semantic index",
-                                existing_model_id,
-                                expected_model_id
-                            );
-                        }
-                        Err(e) => {
-                            crate::say_err!("[Kensaku] Failed to reset semantic index: {}", e);
+                Ok(Some(existing_model_id)) => {
+                    let expected_model_id = ModelRegistry::global().model_id;
+                    if existing_model_id != expected_model_id {
+                        match db.reset_semantic_index() {
+                            Ok(()) => {
+                                unit_store.write().clear();
+                                log::info!(
+                                    "[Kensaku] Semantic model changed (units id {} -> {}); reset semantic index",
+                                    existing_model_id,
+                                    expected_model_id
+                                );
+                            }
+                            Err(e) => {
+                                crate::say_err!("[Kensaku] Failed to reset semantic index: {}", e);
+                            }
                         }
                     }
                 }
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(e) => {
                     crate::say_err!("[Kensaku] Failed to read semantic model id: {}", e);
                 }
             }
         }
+
+        crate::crashlog::boot_mark("semantic model checked");
 
         // Load persisted units from database. These are required for semantic
         // search even if the user toggles the tier on later in this session, so
@@ -508,6 +519,7 @@ impl IndexerManager {
             let mut vstore = visual_store.write();
             let _ = db.load_visual_units_into(&mut vstore);
         }
+        crate::crashlog::boot_mark("vectors loaded");
 
         if content_rebuilt {
             let marked = metadata_store.write().mark_all_content_pending();
@@ -793,6 +805,7 @@ impl IndexerManager {
             // re-reads the file afterwards always shows "no change".
             let ocr_signature_before = read_ocr_signature();
             let ocr_queued = Self::sync_ocr_state(&config_arc, &metadata);
+            Self::sync_pdf_text_state(&metadata);
             // Reconcile name-only directories before the walk, so files that
             // left name-only mode are flagged pending in time for the
             // incremental check below.
@@ -1573,6 +1586,7 @@ impl IndexerManager {
             }
 
             last_reconcile_unix_secs.store(now_unix_secs(), Ordering::Relaxed);
+            crate::crashlog::boot_mark("background scan finished");
 
             // Record what this crawl actually did, so "indexing runs every
             // time I open the app" can be diagnosed from the Health tab
@@ -2233,6 +2247,36 @@ impl IndexerManager {
 
         write_index_mode_state(&current);
         marked
+    }
+
+    /// Queues PDFs once when the way their text is read has changed: they look
+    /// unchanged on disk, so nothing else would read them again.
+    fn sync_pdf_text_state(metadata: &Arc<RwLock<MetadataStore>>) {
+        let path = KensakuConfig::config_dir().join("pdf-text-state");
+        if std::fs::read_to_string(&path).is_ok_and(|s| s.trim() == PDF_TEXT_REVISION) {
+            return;
+        }
+        let pdfs: Vec<PathBuf> = {
+            let store = metadata.read();
+            (0..store.len())
+                .map(|i| store.materialize(i as u32))
+                .filter(|entry| {
+                    !entry.is_dir
+                        && entry
+                            .path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+                })
+                .map(|entry| entry.path)
+                .collect()
+        };
+        let marked = metadata.write().mark_paths_pending(&pdfs);
+        if marked > 0 {
+            crate::say_err!("[Kensaku] PDF text is read differently now: {marked} file(s) queued");
+        }
+        if let Err(e) = std::fs::write(&path, PDF_TEXT_REVISION) {
+            crate::say_err!("[Kensaku] could not record the PDF text state: {e}");
+        }
     }
 
     fn sync_ocr_state(

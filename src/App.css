@@ -535,5 +535,23 @@
     background: var(--bar);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
     backdrop-filter: blur(20px) saturate(180%);
+    padding-top: var(--safe-top);
   }
+}
+
+/* Mobile safe areas (ANDROID_PLAN.md §3 "Phase 2 notes"): with
+   viewport-fit=cover the Android WebView draws under the status/gesture
+   bars, so top/bottom chrome must pad by the inset. On desktop the env()
+   fallbacks are 0px and nothing changes. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-top {
+  padding-top: var(--safe-top);
+}
+
+.safe-bottom {
+  padding-bottom: var(--safe-bottom);
 }

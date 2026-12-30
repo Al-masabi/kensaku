@@ -7,6 +7,7 @@ pub mod office;
 pub mod parquet;
 pub mod pdf;
 pub mod pdf_image;
+pub mod pdf_rtl;
 pub mod text;
 
 use crate::config::ExternalExtractor;

@@ -122,7 +122,7 @@ export function ModelFilesCard() {
       {/* Totals */}
       {live && (
         <Field label={t("models.onDisk")} description={t("models.onDiskDescription")}>
-          <span className="font-mono text-[11px] text-fg">
+          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-fg">
             {formatBytes(present)} / {formatBytes(expected)}
           </span>
         </Field>

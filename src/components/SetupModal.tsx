@@ -10,6 +10,8 @@ import { WindowModePicker } from "./WindowModePicker";
 import { Switch } from "./settings/kit";
 import type { IndexingStatus, KensakuConfig, OcrEngine, OcrStatus, ModelsStatus } from "../types";
 import { appendUniqueDirectories, validateDirectories } from "../lib/setupDirectories";
+import { isAndroid } from "../lib/platform";
+import { StorageScope } from "./StorageScope";
 
 /* First run: three screens, one decision each.
    1 Welcome → 2 Pick folders → 3 Exclusions + start. */
@@ -54,6 +56,14 @@ function pickEngine(status: OcrStatus): OcrEngine {
   if (status.engine === "accurate" && accurateCompilable) return "accurate";
   if (!status.engine_present && accurateCompilable) return "accurate";
   return "tesseract";
+}
+
+/* Preselects the engine for this platform. Tesseract cannot exist on
+   Android (no native binary ships with the APK), so a phone always lands
+   on a pack engine. */
+function chooseEngine(status: OcrStatus | null): OcrEngine {
+  const picked = status ? pickEngine(status) : "tesseract";
+  return isAndroid() && picked === "tesseract" ? "accurate" : picked;
 }
 
 export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void }) {
@@ -308,20 +318,40 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
     );
 
   /* Native folder picker. The plugin module loads lazily so a plain-browser
-     dev preview (mockTauri) only pays for it when the picker is used. */
+     dev preview (mockTauri) only pays for it when the picker is used.
+     Android: tauri-plugin-dialog cannot pick folders there (Phase 2 notes) —
+     the app's Kotlin picker returns real filesystem paths. */
   const browseForFolder = async () => {
     setDirError(null);
     let picked: string | string[] | null;
-    try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      picked = await open({
-        directory: true,
-        multiple: true,
-        title: t("folders.browseTitle"),
-      });
-    } catch (err) {
-      setDirError(t("folders.pickerUnavailable", { error: String(err) }));
-      return;
+    if (isAndroid()) {
+      try {
+        picked = await invoke<string>("pick_folder_native", {
+          labels: {
+            title: t("folders.pickerTitle"),
+            useButton: t("folders.pickerUse"),
+            cancelButton: t("folders.pickerCancel"),
+          },
+        });
+      } catch (err) {
+        const message = String(err);
+        if (!/cancelled/i.test(message)) {
+          setDirError(t("folders.pickerUnavailable", { error: message }));
+        }
+        return;
+      }
+    } else {
+      try {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        picked = await open({
+          directory: true,
+          multiple: true,
+          title: t("folders.browseTitle"),
+        });
+      } catch (err) {
+        setDirError(t("folders.pickerUnavailable", { error: String(err) }));
+        return;
+      }
     }
     if (!picked) return;
     try {
@@ -382,9 +412,11 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
         shortcut: shortcut,
         // Keep the backend's engine choice when the user did not touch the
         // radios (e.g. status never loaded) instead of resetting to a name.
-        ocrEngine: selectedOcrEngine ?? (ocrStatus ? pickEngine(ocrStatus) : "tesseract"),
-        appMode,
-        autoInstallUpdates,
+        ocrEngine: selectedOcrEngine ?? chooseEngine(ocrStatus),
+        // Android is always one normal window and never self-updates
+        // desktop releases (phone-test bugs 1 and 4).
+        appMode: isAndroid() ? "app" : appMode,
+        autoInstallUpdates: isAndroid() ? false : autoInstallUpdates,
       });
       // The default text model downloads without asking. Failure is not fatal:
       // keyword search works without it, and Settings can retry.
@@ -392,8 +424,8 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
         console.warn("Model download did not start:", err);
         setModelError(String(err));
       });
-      // Start at sign-in is on by default (see `startAtLogin`).
-      if (startAtLogin) {
+      // Start at sign-in is on by default (see `startAtLogin`) — desktop only.
+      if (startAtLogin && !isAndroid()) {
         await invoke("set_autostart", { enabled: true }).catch((err) =>
           console.warn("Could not enable start at sign-in:", err),
         );
@@ -439,7 +471,9 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
     };
   }, []);
 
-  const minimizeButton = (
+  /* Desktop window chrome: the minimize button is meaningless on Android
+     (Phase 2 notes — the phone UI must look native, no desktop controls). */
+  const minimizeButton = isAndroid() ? null : (
     <button
       type="button"
       title={t("minimize")}
@@ -466,7 +500,9 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
           <div className="space-y-3">
             <h1 className="t-title rise-in text-fg">{t("done.title")}</h1>
             <p className="t-lead rise-in max-w-sm text-muted" style={{ ["--stagger-delay" as string]: "60ms" }}>
-              {appMode === "app" ? (
+              {isAndroid() ? (
+                t("done.openFromAppsMobile")
+              ) : appMode === "app" ? (
                 t("done.openFromTaskbar")
               ) : (
                 <Trans
@@ -477,9 +513,11 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
                 />
               )}
             </p>
-            <p className="rise-in max-w-sm text-[12px] leading-[18px] text-blue" style={{ ["--stagger-delay" as string]: "90ms" }}>
-              {appMode === "app" ? t("done.quitNote") : t("done.closingNote")}
-            </p>
+            {!isAndroid() && (
+              <p className="rise-in max-w-sm text-[12px] leading-[18px] text-blue" style={{ ["--stagger-delay" as string]: "90ms" }}>
+                {appMode === "app" ? t("done.quitNote") : t("done.closingNote")}
+              </p>
+            )}
           </div>
           <dl className="rise-in grid grid-cols-2 gap-8" style={{ ["--stagger-delay" as string]: "120ms" }}>
             <Stat value={files} label={t("done.files")} />
@@ -577,7 +615,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
     );
   }
 
-  const effectiveOcrEngine = selectedOcrEngine ?? (ocrStatus ? pickEngine(ocrStatus) : "tesseract");
+  const effectiveOcrEngine = selectedOcrEngine ?? chooseEngine(ocrStatus);
   const ocrReady = (() => {
     if (effectiveOcrEngine === "tesseract") return Boolean(ocrStatus?.available);
     if (effectiveOcrEngine === "accurate")
@@ -589,7 +627,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
 
   return (
     <Shell
-      mark={`0${step + 1} / 03`}
+      mark={`0${step + 1} / 0${isAndroid() ? 2 : 3}`}
       trailing={<>{themeButton}{minimizeButton}</>}
       brand={<BrandMoment word="検索" gloss={t("brand.search")} />}
     >
@@ -599,6 +637,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
             <h1 className="t-title text-fg">{t("folders.title")}</h1>
             <p className="t-lead text-muted">{t("folders.lead")}</p>
           </div>
+          <StorageScope />
           <div className="flex flex-col gap-2">
             {appendUniqueDirectories(suggestedDirs, selectedDirs).map((dir, i) => {
               const selected = selectedDirs.includes(dir);
@@ -658,7 +697,9 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
             >
               <FolderOpen className="h-4 w-4" strokeWidth={1.75} />
               {t("folders.browse")}
-              <span className="text-[11px] text-subtle">{t("folders.pickMany")}</span>
+              {!isAndroid() && (
+                <span className="text-[11px] text-subtle">{t("folders.pickMany")}</span>
+              )}
             </button>
             <div className="flex gap-2">
               <input
@@ -697,6 +738,9 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
           </div>
 
           <div className="flex flex-col gap-2">
+            {/* Tesseract ships no Android binary — hiding the card there is
+                honest (see ANDROID_PLAN.md engine rows). */}
+            {!isAndroid() && (
             <EngineOption
               selected={selectedOcrEngine === "tesseract"}
               onSelect={() => setSelectedOcrEngine("tesseract")}
@@ -718,6 +762,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
                 }
               }}
             />
+            )}
             <EngineOption
               selected={selectedOcrEngine === "accurate"}
               onSelect={() => setSelectedOcrEngine("accurate")}
@@ -876,14 +921,7 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
             ? t("footer.folders", { count: selectedDirs.length })
             : ocrReady
               ? t("footer.staysLocal")
-              : t("footer.downloadToContinue", {
-                  engine:
-                    effectiveOcrEngine === "indra"
-                      ? "Indra OCR"
-                      : effectiveOcrEngine === "accurate"
-                        ? "PP-OCRv6"
-                        : "Tesseract",
-                })}
+              : t("footer.skipOcrHint")}
         </p>
         <div className="flex items-center gap-2">
           {step > 0 && (
@@ -899,11 +937,21 @@ export function SetupModal({ onSetupCompleted }: { onSetupCompleted: () => void 
           {step === 1 && (
             <button
               type="button"
-              onClick={() => setStep(2)}
-              disabled={selectedDirs.length === 0 || !ocrReady}
+              // On Android there is no step 3 (window mode / shortcut /
+              // start-at-login are desktop-only) — indexing starts here.
+              onClick={() => (isAndroid() ? void handleFinish() : setStep(2))}
+              disabled={selectedDirs.length === 0 || isSubmitting}
               className="btn btn-primary h-10 px-5"
             >
-              {t("footer.continue")} <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
+              {/* A failed download must never block setup: without a ready
+                  engine the button becomes an explicit "skip OCR". */}
+              {isSubmitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+              {isAndroid()
+                ? t("footer.startIndexing")
+                : ocrReady
+                  ? t("footer.continue")
+                  : t("footer.skipOcr")}{" "}
+              {!isSubmitting && <ArrowRight className="h-4 w-4" strokeWidth={1.75} />}
             </button>
           )}
           {step === 2 && (
@@ -938,14 +986,14 @@ function Shell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="absolute inset-0 z-50 flex bg-bg">
+    <div className="safe-top absolute inset-0 z-50 flex bg-bg">
       <aside data-tauri-drag-region className="relative z-10 hidden w-[40%] min-w-[300px] flex-col justify-between p-8 md:flex">
         <span className="text-[14px] font-semibold tracking-[-0.02em] text-fg">Kensaku</span>
         {brand}
         <span className="t-meta text-subtle">{mark}</span>
       </aside>
       <section className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <div className="surface m-2 flex min-h-0 flex-1 flex-col rounded-sheet px-7 pt-3 md:ml-0">
+        <div className="surface safe-bottom m-2 flex min-h-0 flex-1 flex-col rounded-sheet px-7 pt-3 md:ml-0">
           <div data-tauri-drag-region className="flex h-10 shrink-0 items-center justify-end gap-1">{trailing}</div>
           <div className="mx-auto flex min-h-0 w-full max-w-[460px] flex-1 flex-col">{children}</div>
         </div>

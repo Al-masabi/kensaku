@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
+import { isAndroid } from "../lib/platform";
 
 const KEYS = [
   { combo: "Alt+Space", key: "showHide" },
@@ -65,7 +66,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
           <h3 className="t-meta pb-2 pt-4 text-subtle">{t("keyboard")}</h3>
           <table className="w-full">
             <tbody>
-              {KEYS.map(({ combo, key }) => (
+              {KEYS.filter(({ key }) => key !== "showHide" || !isAndroid()).map(({ combo, key }) => (
                 <tr key={combo} className="border-t border-line">
                   <td className="t-meta py-2 pr-6 text-fg">{combo}</td>
                   <td className="py-2 text-[13px] text-muted">{t(`keys.${key}`)}</td>

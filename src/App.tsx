@@ -29,6 +29,7 @@ import { CategoryChips } from "./components/CategoryChips";
 import { ResultControls } from "./components/ResultControls";
 import { VirtualGrid } from "./components/VirtualGrid";
 import { FileRow } from "./components/FileRow";
+import { reportBoot } from "./lib/boot";
 import { rangeSelect, toggle, type SelectMods } from "./lib/selection";
 import { normalizeTheme } from "./hooks/useTheme";
 import { useLanguage } from "./hooks/useLanguage";
@@ -39,6 +40,7 @@ import { interpretationLabel } from "./lib/interpretation";
 import { inFilter } from "./lib/query";
 import { isNewerVersion } from "./lib/version";
 import { checkForUpdates, autoInstallUpdate, installReadyUpdate, setPresenceProvider, subscribeUpdateActivity, type UpdateActivity } from "./lib/updater";
+import { isAndroid } from "./lib/platform";
 import { classifyBoot, clearAttempt, readAttempt } from "./lib/updateGuard";
 import { getVersion } from "@tauri-apps/api/app";
 import {
@@ -149,6 +151,17 @@ function App() {
     // stale launcher-mode snapshot would make app mode hide on the first open
     // or Escape press.
   }, [showSettings, isSetupComplete]);
+
+  /* Keep the inline loading screen until there is something to show: before
+     the setup state is known the app renders an empty page. The log line makes
+     a slow startup measurable from the phone's log. */
+  const booting = isSetupComplete === null;
+  useEffect(() => {
+    if (booting) return;
+    document.getElementById("boot-splash")?.remove();
+    console.log(`[boot] UI ready at ${Math.round(performance.now())}ms`);
+    reportBoot(["page opened", performance.timeOrigin], ["home shown", Date.now()]);
+  }, [booting]);
   /* The backend config is the durable copy of the theme — localStorage does
      not survive the launcher destroying its webview on hide. Re-apply the
      persisted pick on every (re)mount so close/open keeps the chosen finish. */
@@ -164,13 +177,23 @@ function App() {
   }, [config?.theme]);
   useEffect(() => {
     if (isSetupComplete !== true) return;
-    invoke<DoctorReport>("run_doctor")
-      .then(setDoctorReport)
-      .catch(() => {});
+    // Defer the health report: it loads the semantic model and opens the
+    // databases, which competed with first paint on the phone (~5s white).
+    const timer = window.setTimeout(() => {
+      invoke<DoctorReport>("run_doctor")
+        .then(setDoctorReport)
+        .catch(() => {});
+    }, 2500);
+    return () => window.clearTimeout(timer);
   }, [isSetupComplete]);
 
   useEffect(() => {
-    if (config && config.auto_update === false) {
+    // Android never installs desktop releases; skip the network round-trip
+    // entirely (it stalled first paint on the phone). Desktop waits for the
+    // config so a disabled check never leaves the mount on a cold call.
+    if (isAndroid()) return;
+    if (!config) return;
+    if (config.auto_update === false) {
       setUpdateAvailable(null);
       return;
     }
@@ -293,9 +316,14 @@ function App() {
     invoke("record_recent_query", { query: trimmed }).catch(() => {});
   }, []);
 
+  const sawSetupRef = useRef(false);
+  if (isSetupComplete === false) sawSetupRef.current = true;
+
   const loadHome = useCallback(async () => {
     try {
       setHome(await invoke<HomeData>("get_home_data"));
+      // After the first-run wizard this would measure the user, not the app.
+      if (!sawSetupRef.current) reportBoot(["recent files loaded", Date.now()]);
     } catch (err) {
       console.error("Home data error:", err);
     }
@@ -311,7 +339,11 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (isSetupComplete) loadHome();
+    if (!isSetupComplete) return;
+    // Paint the search surface first. Home metadata can materialize every
+    // indexed record; do that only after the first frame (and during idle time).
+    const handle = window.setTimeout(() => loadHome(), 0);
+    return () => window.clearTimeout(handle);
   }, [isSetupComplete, loadHome, indexingStatus?.is_indexing]);
 
   /* ---------------- indexing status (events, not polling) ---------------- */
@@ -620,6 +652,23 @@ function App() {
   // hide: an app-mode window must never be mistaken for a launcher.
   const hideAfterOpen = config ? config.app_mode !== "app" : false;
 
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const flash = useCallback((msg: string, duration = 1600) => {
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), duration);
+  }, []);
+
+  /* The expected failures pass by themselves and leave the results in place;
+     anything else is shown in full until dismissed. */
+  const showOpenError = useCallback((err: unknown) => {
+    const code = String(err);
+    if (code === "no-app") flash(te("openNoApp"), 6000);
+    else if (code === "missing") flash(te("openMissing"), 6000);
+    else setCommandOutput(code);
+  }, [flash, te]);
+
   const handleOpenFile = useCallback(async (path: string) => {
     if (query.trim()) recordQuery(query);
     try {
@@ -627,8 +676,9 @@ function App() {
       if (hideAfterOpen) await invoke("hide_window");
     } catch (err) {
       console.error("Open file error:", err);
+      showOpenError(err);
     }
-  }, [hideAfterOpen, query, recordQuery]);
+  }, [hideAfterOpen, query, recordQuery, showOpenError]);
 
   const handleOpenFolder = useCallback(async (path: string) => {
     if (query.trim()) recordQuery(query);
@@ -637,8 +687,9 @@ function App() {
       if (hideAfterOpen) await invoke("hide_window");
     } catch (err) {
       console.error("Open folder error:", err);
+      showOpenError(err);
     }
-  }, [hideAfterOpen, query, recordQuery]);
+  }, [hideAfterOpen, query, recordQuery, showOpenError]);
 
   const handleRunCommand = useCallback(async (cmdStr: string) => {
     try {
@@ -706,14 +757,6 @@ function App() {
   const openSettings = useCallback((section?: string) => {
     setSettingsSection(section);
     setShowSettings(true);
-  }, []);
-
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<number | undefined>(undefined);
-  const flash = useCallback((msg: string, duration = 1600) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), duration);
   }, []);
 
   /* The updater owns the update lifecycle; the status bar only renders it. */
@@ -904,6 +947,13 @@ function App() {
     },
     [displayResults, selectedIndex, selectedPaths],
   );
+  /* A tap opens the file on a phone, like every file list there. Selecting on
+     click and opening on double-click is a mouse convention; long-press still
+     brings up the menu. */
+  const tapRow = (idx: number, path: string, mods?: SelectMods) => {
+    pickRow(idx, mods);
+    if (isAndroid() && !mods?.contextMenu) handleOpenFile(path);
+  };
   const isRowSelected = (path: string, idx: number) =>
     selectedPaths.size > 0 ? selectedPaths.has(path) : idx === selectedIndex;
 
@@ -1545,8 +1595,8 @@ function App() {
                             query={query}
                             selected={isRowSelected(res.path, idx)}
                             showThumbs={showThumbs}
-                            onSelect={(mods) => pickRow(idx, mods)}
-                            onOpen={() => handleOpenFile(res.path)}
+                            onSelect={(mods) => tapRow(idx, res.path, mods)}
+                            onOpen={() => { if (!isAndroid()) handleOpenFile(res.path); }}
                             onContextMenu={(x, y) => setMenu({ x, y, result: res })}
                           />
                         ) : (
@@ -1556,8 +1606,8 @@ function App() {
                             index={idx}
                             isSelected={isRowSelected(res.path, idx)}
                             view="grid"
-                            onSelect={(mods) => pickRow(idx, mods)}
-                            onOpen={() => handleOpenFile(res.path)}
+                            onSelect={(mods) => tapRow(idx, res.path, mods)}
+                            onOpen={() => { if (!isAndroid()) handleOpenFile(res.path); }}
                             onReveal={() => handleOpenFolder(res.path)}
                             onCopyPath={() => handleCopyPath(res.path)}
                             onContextMenu={(x, y) => setMenu({ x, y, result: res })}
@@ -1614,8 +1664,8 @@ function App() {
              </div>
 
               {toast && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-12 z-[90] flex justify-center">
-                  <span className="elevated overlay-in !rounded-full px-4 py-2 text-[13px] font-medium text-fg">{toast}</span>
+                <div role="status" className="pointer-events-none absolute inset-x-0 bottom-12 z-[90] flex justify-center px-4">
+                  <span className="elevated text-center overlay-in !rounded-full px-4 py-2 text-[13px] font-medium text-fg">{toast}</span>
                 </div>
               )}
 

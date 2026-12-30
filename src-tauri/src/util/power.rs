@@ -36,6 +36,16 @@ pub fn on_battery() -> bool {
     battery_seen && !charging
 }
 
+/// Updated by Android's sticky ACTION_BATTERY_CHANGED broadcast in MainActivity.
+/// WorkManager independently applies BatteryManager-backed charging and
+/// battery-not-low constraints before its closed-app reconciliation.
+#[cfg(target_os = "android")]
+pub fn on_battery() -> bool {
+    std::env::var("KENSAKU_ANDROID_ON_BATTERY")
+        .map(|value| value == "true")
+        .unwrap_or(false)
+}
+
 #[cfg(windows)]
 pub fn on_battery() -> bool {
     #[repr(C)]
@@ -77,12 +87,17 @@ pub fn on_battery() -> bool {
     unsafe { IOPSGetTimeRemainingEstimate() >= 0.0 }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    windows
+)))]
 pub fn on_battery() -> bool {
     false
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn heavy_load() -> bool {
     use std::fs;
     let Ok(s) = fs::read_to_string("/proc/loadavg") else {
@@ -117,7 +132,7 @@ pub fn heavy_load() -> bool {
     averages[0] > cpus as f64 * 0.8
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
 pub fn heavy_load() -> bool {
     false
 }

@@ -9,25 +9,35 @@ pub mod embed;
 pub mod indexer;
 pub mod main_window;
 pub mod maintenance;
+pub mod mob;
 pub mod models;
 pub mod ocr;
 pub mod ocr_indra;
 pub mod preview;
 pub mod query;
 pub mod search;
+// Desktop-only: the tray icon bytes live in the shell-integration module;
+// Android replaces the tray with Quick Settings tiles (ANDROID_PLAN §2.9).
+#[cfg(not(target_os = "android"))]
 pub mod tray_icon;
 pub mod util;
 
 use config::KensakuConfig;
 use indexer::IndexerManager;
 use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
+use tauri::Manager;
+#[cfg(not(target_os = "android"))]
 use tauri::{
-    Manager,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+// Desktop-only: the global summon shortcut (e.g. Alt+Space). Android uses a
+// Quick Settings tile, a home-screen widget and app shortcuts instead
+// (ANDROID_PLAN §2.9).
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub struct AppState {
@@ -73,6 +83,7 @@ fn instance_lock_path() -> PathBuf {
 /// * `Ok(None)` — another instance already holds the lock.
 /// * `Err(_)` — the lock file could not be created or opened. Startup continues
 ///   without the guard rather than bricking the app on a read-only config dir.
+#[cfg(not(target_os = "android"))]
 fn acquire_instance_lock() -> Result<Option<std::fs::File>, String> {
     let dir = KensakuConfig::config_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
@@ -96,6 +107,7 @@ fn acquire_instance_lock() -> Result<Option<std::fs::File>, String> {
 /// Request file a second launch writes to ask the running app to show (or
 /// toggle) its window. A file works on every OS and needs no sockets; the
 /// running app polls for it.
+#[cfg(not(target_os = "android"))]
 fn window_request_path() -> PathBuf {
     KensakuConfig::config_dir().join("window.request")
 }
@@ -105,6 +117,7 @@ fn window_request_path() -> PathBuf {
 /// A normal launch (Start menu, desktop shortcut) means "show the window".
 /// `--toggle` means show-or-hide, used by desktop shortcuts on Linux where
 /// global keys may be blocked.
+#[cfg(not(target_os = "android"))]
 fn request_window_and_exit(command: &str) -> ! {
     let path = window_request_path();
     if let Some(dir) = path.parent() {
@@ -115,6 +128,7 @@ fn request_window_and_exit(command: &str) -> ! {
 }
 
 /// Acquires the lock, exiting quietly when another instance is running.
+#[cfg(not(target_os = "android"))]
 fn acquire_instance_lock_or_exit() -> Option<std::fs::File> {
     match acquire_instance_lock() {
         Ok(Some(file)) => Some(file),
@@ -299,8 +313,81 @@ fn maybe_apply_pending_reset() {
     apply_pending_reset_in(&KensakuConfig::config_dir());
 }
 
+/// JNI entry point used by Android WorkManager when the UI process is not running.
+/// It uses the same Rust index implementation and private app data directory;
+/// Kotlin owns battery/charging constraints and the foreground notification.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_gochi_kensaku_mob_IndexWorker_runNativeIndex(
+    mut env: jni::JNIEnv<'_>,
+    worker: jni::objects::JObject<'_>,
+    files_dir: jni::objects::JString<'_>,
+    external_dir: jni::objects::JString<'_>,
+) -> jni::sys::jboolean {
+    use std::time::{Duration, Instant};
+
+    let Ok(files_dir) = env.get_string(&files_dir) else {
+        return jni::sys::JNI_FALSE;
+    };
+    let Ok(external_dir) = env.get_string(&external_dir) else {
+        return jni::sys::JNI_FALSE;
+    };
+    let files_dir = files_dir.to_string_lossy().into_owned();
+    let external_dir = external_dir.to_string_lossy().into_owned();
+    // The worker may run in a cold process; MainActivity normally seeds these
+    // before Rust starts, so reproduce that exact path setup here.
+    unsafe {
+        std::env::set_var("KENSAKU_ANDROID_FILES_DIR", files_dir);
+        std::env::set_var("KENSAKU_ANDROID_EXTERNAL_DIR", external_dir);
+    }
+    crate::util::memory::configure_allocator();
+    let config = crate::config::KensakuConfig::load();
+    if !config.is_setup_complete || config.watched_dirs.is_empty() {
+        return jni::sys::JNI_FALSE;
+    }
+    crate::indexer::extract::set_ocr_enabled(config.ocr_enabled);
+    crate::indexer::extract::image::set_ocr_max_image_bytes(config.ocr_max_image_bytes);
+    crate::indexer::extract::set_ocr_languages(config.ocr_languages.clone());
+    crate::indexer::extract::set_content_caps(
+        config.content_max_file_size_mb,
+        config.content_max_text_bytes,
+        config.content_csv_head_rows,
+    );
+    crate::embed::set_max_semantic_units(config.content_max_semantic_units);
+    crate::ocr::set_engine(&config.ocr_engine);
+
+    let manager = crate::indexer::IndexerManager::new(config);
+    if manager.content_index.read().is_none() {
+        return jni::sys::JNI_FALSE;
+    }
+    manager.start_indexing();
+    let deadline = Instant::now() + Duration::from_secs(4 * 60 * 60);
+    let mut observed_running = false;
+    while Instant::now() < deadline {
+        let stopped = env
+            .call_method(&worker, "isStopped", "()Z", &[])
+            .and_then(|value| value.z())
+            .unwrap_or(true);
+        if stopped {
+            manager.request_cancel();
+            return jni::sys::JNI_FALSE;
+        }
+        let running = manager.status.read().is_indexing;
+        observed_running |= running;
+        if observed_running && !running {
+            return jni::sys::JNI_TRUE;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    manager.request_cancel();
+    jni::sys::JNI_FALSE
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    crashlog::boot_start();
+    crashlog::boot_mark("rust entry");
+
     // Before any worker thread can create an allocator arena: the arena cap
     // only applies to arenas created afterwards.
     crate::util::memory::configure_allocator();
@@ -362,6 +449,8 @@ pub fn run() {
         }
     }
 
+    crashlog::boot_mark("leftovers cleaned");
+
     #[cfg(unix)]
     let daemon_available = crate::daemon::DaemonClient::ensure();
     #[cfg(not(unix))]
@@ -369,7 +458,13 @@ pub fn run() {
 
     // The GUI always takes its own lock, daemon or not. The daemon lock is a
     // different file: it guards the index owner, not the window.
+    //
+    // Android runs one process per app and starts it itself, so there is no
+    // second instance to guard against and no window request to serve.
+    #[cfg(not(target_os = "android"))]
     let instance_lock = acquire_instance_lock_or_exit();
+    #[cfg(target_os = "android")]
+    let instance_lock: Option<std::fs::File> = None;
 
     if let Some(file) = instance_lock {
         let _ = INSTANCE_LOCK.set(std::sync::Mutex::new(Some(file)));
@@ -380,6 +475,7 @@ pub fn run() {
         "config loaded: setup_complete={} app_mode={} ocr_enabled={} engine={}",
         config.is_setup_complete, config.app_mode, config.ocr_enabled, config.ocr_engine
     ));
+    crashlog::boot_mark("config loaded");
     indexer::extract::set_ocr_enabled(config.ocr_enabled);
     indexer::extract::image::set_ocr_max_image_bytes(config.ocr_max_image_bytes);
     indexer::extract::set_ocr_languages(config.ocr_languages.clone());
@@ -419,6 +515,8 @@ pub fn run() {
     // `IndexerManager::sync_ocr_state`, so it also runs in the daemon and
     // re-queues already-indexed images.
 
+    crashlog::boot_mark("ocr checked");
+
     let is_setup = config.is_setup_complete;
     // Desktop-app mode launches with its window visible; launcher mode starts
     // in the tray. Pending first-run setup always needs UI.
@@ -436,6 +534,7 @@ pub fn run() {
         }
         (manager, None)
     };
+    crashlog::boot_mark("indexer ready");
 
     // When the PP-OCR pack finishes downloading, OCR every image that was
     // indexed without it. In daemon mode the daemon owns the index: re-sending
@@ -471,22 +570,31 @@ pub fn run() {
         daemon: daemon_client,
     };
 
+    #[cfg(not(target_os = "android"))]
     let shortcut_str = config.shortcut.clone();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        main_window::toggle(app);
-                    }
-                })
-                .build(),
-        )
+        // Android storage bridge (Kotlin StoragePlugin); no-op on desktop.
+        .plugin(crate::mob::init());
+
+    // Desktop-only: the global summon shortcut has no Android equivalent —
+    // the Quick Settings tile and the widget replace it (ANDROID_PLAN §2.9).
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(move |app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    main_window::toggle(app);
+                }
+            })
+            .build(),
+    );
+
+    builder
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             commands::search,
@@ -496,6 +604,9 @@ pub fn run() {
             commands::set_theme,
             commands::open_file,
             commands::open_folder,
+            commands::storage_status,
+            commands::request_storage,
+            commands::pick_folder_native,
             commands::copy_files,
             commands::move_files,
             commands::get_file_preview,
@@ -539,6 +650,8 @@ pub fn run() {
             commands::get_recent_queries,
             commands::clear_recent_queries,
             commands::run_doctor,
+            commands::report_boot,
+            commands::get_boot_report,
             commands::reset_all,
             commands::rebuild_index,
             commands::run_doctor_action,
@@ -554,10 +667,12 @@ pub fn run() {
             models::delete_models,
         ])
         .setup(move |app| {
+            crashlog::boot_mark("framework started");
             // Watch for a second launch (`--toggle`, or a plain Start-menu
             // click that must reopen the hidden window). It drops a request
             // file; a plain launch shows, `--toggle` toggles. Cheap: one small
             // read every 150 ms, and a normal launch has no file to read.
+            #[cfg(not(target_os = "android"))]
             {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -585,6 +700,8 @@ pub fn run() {
 
             // 1. Register global shortcut (e.g. Alt+Space). The summon shortcut
             // only makes sense in launcher mode; full-app mode stays open.
+            // Desktop-only: Android has no global shortcut (ANDROID_PLAN §2.9).
+            #[cfg(not(target_os = "android"))]
             if config.app_mode == "launcher" {
                 if let Ok(shortcut) = Shortcut::from_str(&shortcut_str) {
                     if let Err(e) = app.global_shortcut().register(shortcut) {
@@ -601,14 +718,19 @@ pub fn run() {
                 }
             }
 
-            // 2. Setup System Tray
+            // 2. Setup System Tray. Desktop-only: Android has no tray —
+            // Quick Settings tiles and app shortcuts replace it (§2.9).
+            #[cfg(not(target_os = "android"))]
             let show_item = MenuItem::with_id(app, "toggle", "Open Search", true, None::<&str>)?;
+            #[cfg(not(target_os = "android"))]
             let quit_item = MenuItem::with_id(app, "quit", "Quit Kensaku", true, None::<&str>)?;
+            #[cfg(not(target_os = "android"))]
             let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
             // Windows users expect a click on the tray icon to offer the
             // menu (Open / Quit), and a double-click to open. Elsewhere a
             // left click toggles the window and the menu is a right click.
+            #[cfg(not(target_os = "android"))]
             let mut tray_builder = TrayIconBuilder::with_id("main")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(cfg!(windows))
@@ -637,7 +759,7 @@ pub fn run() {
             // On Windows, pick the initial tray icon that matches the app theme so
             // the icon is visible on both light and dark taskbars.  Other platforms
             // keep the default window icon (Tauri picks the best size automatically).
-            #[cfg(windows)]
+            #[cfg(all(not(target_os = "android"), windows))]
             {
                 let icon_bytes = tray_icon::tray_icon_bytes(&config.theme);
                 if let Some(icon) =
@@ -646,11 +768,12 @@ pub fn run() {
                     tray_builder = tray_builder.icon(icon);
                 }
             }
-            #[cfg(not(windows))]
+            #[cfg(all(not(target_os = "android"), not(windows)))]
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
 
+            #[cfg(not(target_os = "android"))]
             let _ = tray_builder.build(app);
 
             // 3. Launcher mode starts in the background (tray, watcher and
@@ -666,6 +789,16 @@ pub fn run() {
                     main_window::apply_mode(&window, &config.app_mode);
                 }
                 main_window::show(app.handle());
+                crashlog::boot_mark("window created");
+            }
+
+            // Match the native loading screen and system-bar icons of the next
+            // launch to the app theme. Before setup the UI follows the OS.
+            #[cfg(target_os = "android")]
+            if config.is_setup_complete {
+                let handle = app.handle().clone();
+                let theme = config.theme.clone();
+                std::thread::spawn(move || mob::set_theme(&handle, &theme));
             }
 
             // A dev session may have registered the debug binary for
@@ -676,7 +809,19 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while running Kensaku application")
-        .run(|_app, event| {
+        .run(|app, event| {
+            // Android destroys an activity (back gesture, memory pressure)
+            // while the process stays alive, because the exit below is
+            // prevented. The next launch then only creates a new, empty
+            // activity: without a webview attached to it the user gets a
+            // blank screen for as long as the process lives.
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::ActivityRequested { activity_id, .. } = &event {
+                main_window::attach_to_activity(app, *activity_id);
+            }
+            #[cfg(not(target_os = "android"))]
+            let _ = app;
+
             // Destroying the search window (hide) must not end the app. The
             // indexer, watcher and tray keep running. Only the tray's Quit
             // (app.exit) ends it, and that call is not prevented here.

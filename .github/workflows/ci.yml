@@ -1,10 +1,11 @@
 name: CI
 
-# Only run for changes that can actually land: PRs and pushes to master.
-# Pushing scratch branches no longer queues two 20-minute Rust jobs.
+# Only run for changes that can actually land: PRs, pushes to master, and
+# pushes to Arena session branches (the Android port rule requires the desktop
+# jobs to run and stay green on the session branch too).
 on:
   push:
-    branches: [master]
+    branches: [master, 'arena/**']
   pull_request:
 
 # The default token is write-all; none of these jobs need more than read.
@@ -65,8 +66,8 @@ jobs:
           workspaces: src-tauri -> target
           cache-on-failure: true
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
-      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: bash ci/cargo-test.sh --locked --manifest-path src-tauri/Cargo.toml --all-targets
+      - run: bash ci/cargo-test.sh clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   # The CLI is a separate workspace with its own lockfile and is only built at
   # release time. Without this job a stale cli/Cargo.lock (or an API break in

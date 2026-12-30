@@ -3,15 +3,20 @@ use crate::config::KensakuConfig;
 use crate::indexer::IndexingStatus;
 use crate::indexer::extract::image::{self, OcrStatus};
 use crate::search::{SearchDispatcher, SearchResponse, SearchResult};
+// Desktop-only: start-at-sign-in (ANDROID_PLAN §2.7 #79).
+#[cfg(not(target_os = "android"))]
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
+// Desktop-only: the global summon shortcut (ANDROID_PLAN §2.9).
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 static CURRENT_SEARCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -568,15 +573,21 @@ pub async fn set_theme(
             }
         }
     }
-    // Suppress unused-variable warning on non-Windows targets.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    crate::mob::set_theme(&app, &normalized);
+    // Suppress unused-variable warning on the other targets.
+    #[cfg(not(any(windows, target_os = "android")))]
     let _ = app;
 
     Ok(())
 }
 
 #[tauri::command]
-pub async fn open_file(path: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn open_file(
+    path: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<(), String> {
     let requested = Path::new(&path);
     // The webview may only ask the OS opener for files the user actually has
     // in the index; otherwise an injected path could launch an executable or
@@ -592,11 +603,27 @@ pub async fn open_file(path: String, state: State<'_, AppState>) -> Result<(), S
         return Err("Refusing to open a file that is not part of the index".to_string());
     }
     state.indexer.metadata.read().record_open(requested);
-    open::that(&path).map_err(|e| format!("Failed to open file: {}", e))
+    #[cfg(not(target_os = "android"))]
+    {
+        // `app` is only needed on Android (opener intent below).
+        let _ = &app;
+        open::that(&path).map_err(|e| format!("Failed to open file: {}", e))
+    }
+    // Android has no xdg-open: open through our FileShareProvider
+    // (`content://` + ACTION_VIEW + read grant) so other apps can read the
+    // file. Stable error codes ("no-app", "missing") are translated by the
+    // frontend; anything else is a plain message.
+    #[cfg(target_os = "android")]
+    {
+        crate::mob::open_file(&app, &path).map_err(|e| match e.as_str() {
+            "no-app" | "missing" => e,
+            other => format!("Could not open the file: {other}"),
+        })
+    }
 }
 
 #[tauri::command]
-pub async fn open_folder(path: String) -> Result<(), String> {
+pub async fn open_folder(path: String, app: AppHandle) -> Result<(), String> {
     let p = Path::new(&path);
     let target_dir = if p.is_dir() {
         p
@@ -604,7 +631,72 @@ pub async fn open_folder(path: String) -> Result<(), String> {
         p.parent().unwrap_or(p)
     };
 
-    open::that(target_dir).map_err(|e| format!("Failed to open folder: {}", e))
+    #[cfg(not(target_os = "android"))]
+    {
+        // `app` is only needed on Android (opener intent below).
+        let _ = &app;
+        open::that(target_dir).map_err(|e| format!("Failed to open folder: {}", e))
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = target_dir;
+        crate::mob::show_in_folder(&app, &path).map_err(|e| match e.as_str() {
+            "no-app" | "missing" => e,
+            other => format!("Could not open the folder: {other}"),
+        })
+    }
+}
+
+/// Storage-access status. On Android this reports the sideload storage scope
+/// (All Files Access on API 30+, legacy READ_EXTERNAL_STORAGE below) via the
+/// Kotlin storage plugin; desktop has direct filesystem access.
+#[tauri::command]
+pub fn storage_status(app: AppHandle) -> Result<crate::mob::StorageStatus, String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(crate::mob::StorageStatus::desktop())
+    }
+    #[cfg(target_os = "android")]
+    {
+        let value = crate::mob::check_storage(&app)?;
+        Ok(crate::mob::StorageStatus::from_plugin(&value))
+    }
+}
+
+/// Opens the system screen where the user grants storage access and resolves
+/// with the fresh status on return (no-op on desktop).
+#[tauri::command]
+pub fn request_storage(app: AppHandle) -> Result<crate::mob::StorageStatus, String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(crate::mob::StorageStatus::desktop())
+    }
+    #[cfg(target_os = "android")]
+    {
+        let value = crate::mob::request_storage(&app)?;
+        Ok(crate::mob::StorageStatus::from_plugin(&value))
+    }
+}
+
+/// Android-only real-path folder picker (tauri-plugin-dialog cannot pick
+/// folders on Android). Returns a filesystem path or an error — never a
+/// `content://` URI (see ANDROID_PLAN.md §3 "Phase 2 notes").
+#[tauri::command]
+pub fn pick_folder_native(
+    app: AppHandle,
+    labels: Option<serde_json::Value>,
+) -> Result<String, String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, labels);
+        Err("pick_folder_native is Android-only; use the desktop folder picker".to_string())
+    }
+    #[cfg(target_os = "android")]
+    {
+        crate::mob::pick_folder(&app, labels)
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -1151,10 +1243,11 @@ pub async fn get_config(state: State<'_, AppState>) -> Result<KensakuConfig, Str
 
 #[tauri::command]
 pub async fn save_config(
-    config: KensakuConfig,
+    mut config: KensakuConfig,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<(), String> {
+    config.normalize_platform();
     if let Some(daemon) = state.daemon.as_ref() {
         daemon.save_config(config.clone())?;
         *state.indexer.config.write() = config.clone();
@@ -1167,7 +1260,9 @@ pub async fn save_config(
     if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
         crate::main_window::apply_mode(&window, &config.app_mode);
     }
+    #[cfg(not(target_os = "android"))]
     let _ = app.global_shortcut().unregister_all();
+    #[cfg(not(target_os = "android"))]
     if config.app_mode == "launcher"
         && let Ok(sc) = Shortcut::from_str(&config.shortcut)
     {
@@ -1273,6 +1368,7 @@ fn canonicalize_unique_directories(directories: Vec<String>) -> Result<Vec<PathB
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "android", allow(unused_variables))]
 pub async fn complete_setup(
     watched_dirs: Vec<String>,
     name_only_dirs: Option<Vec<String>>,
@@ -1313,6 +1409,7 @@ pub async fn complete_setup(
     if let Some(auto_install) = auto_install_updates {
         config.auto_install_updates = auto_install;
     }
+    config.normalize_platform();
     config.is_setup_complete = true;
     config.first_scan_done = false;
     config.save()?;
@@ -1341,7 +1438,9 @@ pub async fn complete_setup(
     // The wizard keeps the window in taskbar mode while it indexes. The
     // frontend applies the chosen mode in `apply_window_mode` when setup
     // closes; here we only register the global shortcut in launcher mode.
+    #[cfg(not(target_os = "android"))]
     let _ = app.global_shortcut().unregister_all();
+    #[cfg(not(target_os = "android"))]
     if config.app_mode == "launcher"
         && let Ok(sc) = Shortcut::from_str(&config.shortcut)
     {
@@ -1679,10 +1778,18 @@ pub async fn run_doctor_action(
             if !path.is_file() {
                 return Err("The log file no longer exists.".to_string());
             }
-            use tauri_plugin_opener::OpenerExt;
-            app.opener()
-                .open_path(path.display().to_string(), None::<&str>)
-                .map_err(|e| format!("Could not open the log: {e}"))?;
+            #[cfg(not(target_os = "android"))]
+            {
+                use tauri_plugin_opener::OpenerExt;
+                app.opener()
+                    .open_path(path.display().to_string(), None::<&str>)
+                    .map_err(|e| format!("Could not open the log: {e}"))?;
+            }
+            #[cfg(target_os = "android")]
+            {
+                crate::mob::open_file(&app, &path.display().to_string())
+                    .map_err(|e| format!("Could not open the log: {e}"))?;
+            }
             Ok("Opened the log.".to_string())
         }
         other => Err(format!("Unknown repair: {other}")),
@@ -1749,6 +1856,7 @@ pub async fn get_reset_pending() -> Result<bool, String> {
 /// console-subsystem binary on Windows: registered at sign-in it would open a
 /// terminal window that stays for the whole session. Dev builds therefore
 /// refuse to register (see `set_autostart`) and clear stale entries.
+#[cfg(not(target_os = "android"))]
 fn autostart_handle() -> Result<AutoLaunch, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("Could not resolve the Kensaku executable path: {}", e))?;
@@ -1771,6 +1879,7 @@ fn autostart_handle() -> Result<AutoLaunch, String> {
     Ok(handle)
 }
 
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn get_autostart() -> Result<bool, String> {
     autostart_handle()?
@@ -1778,6 +1887,16 @@ pub async fn get_autostart() -> Result<bool, String> {
         .map_err(|e| format!("Failed to read autostart state: {}", e))
 }
 
+/// Android: start-at-sign-in does not exist (ANDROID_PLAN §2.7 #79) — the
+/// settings UI hides the toggle; background indexing uses WorkManager. The
+/// command stays registered so the shared frontend keeps compiling.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn get_autostart() -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn set_autostart(enabled: bool) -> Result<(), String> {
     // A dev build is a console binary on Windows: at sign-in it would open a
@@ -1804,11 +1923,19 @@ pub async fn set_autostart(enabled: bool) -> Result<(), String> {
     })
 }
 
+/// Android: start-at-sign-in does not exist (ANDROID_PLAN §2.7 #79).
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn set_autostart(_enabled: bool) -> Result<(), String> {
+    Err("Start at sign-in is not available on Android".to_string())
+}
+
 /// Removes autostart entries left behind by dev sessions.
 ///
 /// A previous dev run that completed setup registered the debug binary in
 /// the user's Run key, so every login opened a console window. Dev builds
 /// clear that on startup; release builds never touch it.
+#[cfg(not(target_os = "android"))]
 pub fn self_heal_autostart() {
     if !cfg!(debug_assertions) {
         return;
@@ -1832,9 +1959,39 @@ pub fn self_heal_autostart() {
     }
 }
 
+/// Android: there is no autostart registry to heal (ANDROID_PLAN §2.7 #79).
+#[cfg(target_os = "android")]
+pub fn self_heal_autostart() {}
+
 #[tauri::command]
 pub async fn run_doctor(state: State<'_, AppState>) -> Result<crate::doctor::DoctorReport, String> {
     Ok(crate::doctor::run(&state))
+}
+
+/// Startup timings for the Health page, with the sizes that drive them.
+#[derive(Debug, Serialize)]
+pub struct BootReport {
+    pub version: String,
+    pub files: usize,
+    pub semantic_units: usize,
+    pub marks: Vec<crate::crashlog::BootMark>,
+}
+
+#[tauri::command]
+pub async fn get_boot_report(state: State<'_, AppState>) -> Result<BootReport, String> {
+    Ok(BootReport {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        files: state.indexer.metadata.read().len(),
+        semantic_units: state.indexer.unit_store.read().len(),
+        marks: crate::crashlog::boot_marks(),
+    })
+}
+
+/// Milestones only the web page can see, as `(name, Unix time in ms)`.
+#[tauri::command]
+pub async fn report_boot(marks: Vec<(String, f64)>) -> Result<(), String> {
+    crate::crashlog::boot_page_marks(&marks);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2143,6 +2300,11 @@ pub async fn get_thumbnail_data(path: String) -> Result<String, String> {
 /// own update path, so the frontend asks before it lets a download start.
 #[tauri::command]
 pub fn updater_supported() -> bool {
+    // Android never installs desktop releases — an APK is updated by
+    // sideloading a new build, not by the in-app desktop updater.
+    if cfg!(target_os = "android") {
+        return false;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return true;
     };

@@ -4,6 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import i18n from "../i18n";
 import { recordAttempt } from "./updateGuard";
+import { isAndroid } from "./platform";
 import type { IndexingStatus, UpdateInfo, UpdateStatus } from "../types";
 
 /**
@@ -150,6 +151,11 @@ export function checkForUpdates(): Promise<UpdateInfo> {
 }
 
 async function runCheck(): Promise<UpdateInfo> {
+  // Android never installs desktop releases — not even a metadata check
+  // (sideloading a new APK is the only update path there).
+  if (isAndroid()) {
+    throw new Error("Updates are installed by sideloading on Android");
+  }
   const current = await getVersion();
   const canInstall = await inAppUpdatesSupported();
   if (pending) {

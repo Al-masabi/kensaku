@@ -293,6 +293,91 @@ fn resolve_config_dir(
     }
 }
 
+/// The platform default base directory (`dirs::config_dir()`). On Android
+/// `dirs` has no writable location, so the activity provides one.
+fn platform_config_dir() -> Option<PathBuf> {
+    #[cfg(not(target_os = "android"))]
+    {
+        dirs::config_dir()
+    }
+    #[cfg(target_os = "android")]
+    {
+        android_files_dir().or_else(dirs::config_dir)
+    }
+}
+
+/// The base directory for Kensaku's data, chosen once per process. The
+/// candidates are handed over by `MainActivity` before Rust starts.
+#[cfg(target_os = "android")]
+fn android_files_dir() -> Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let external = std::env::var_os("KENSAKU_ANDROID_EXTERNAL_DIR").map(PathBuf::from);
+        let internal = std::env::var_os("KENSAKU_ANDROID_FILES_DIR").map(PathBuf::from)?;
+        Some(choose_android_base(external, internal, file_locks_fail))
+    })
+    .clone()
+}
+
+/// New installs use the app's internal directory. Shared storage may be served
+/// by a FUSE daemon that does not implement `flock`; Tantivy cannot lock the
+/// index there, so nothing is ever indexed.
+///
+/// Earlier builds kept their data on shared storage anyway:
+/// - where its locks work, it stays in use, so an update keeps settings, models
+///   and index in place;
+/// - where they do not, there is no usable index to keep, and the settings move
+///   to the internal directory. The old file is renamed so that a later reset
+///   cannot bring it back.
+#[cfg(any(target_os = "android", test))]
+fn choose_android_base(
+    external: Option<PathBuf>,
+    internal: PathBuf,
+    locks_fail: impl Fn(&std::path::Path) -> bool,
+) -> PathBuf {
+    let Some(external) = external else {
+        return internal;
+    };
+    let old_dir = external.join("kensaku");
+    let old_config = old_dir.join("config.json");
+    if !old_config.is_file() {
+        return internal;
+    }
+    if !locks_fail(&old_dir) {
+        return external;
+    }
+    let new_dir = internal.join("kensaku");
+    let new_config = new_dir.join("config.json");
+    if !new_config.exists() {
+        let copied = fs::create_dir_all(&new_dir).and_then(|()| fs::copy(&old_config, &new_config));
+        match copied {
+            Ok(_) => {
+                let _ = fs::rename(&old_config, old_dir.join("config.json.moved"));
+            }
+            Err(e) => {
+                // A partial copy would be read as a corrupt config.
+                let _ = fs::remove_file(&new_config);
+                crate::say_err!("[Kensaku] Failed to carry over the settings: {e}");
+            }
+        }
+    }
+    internal
+}
+
+/// Whether the filesystem of `dir` refuses file locks. Only an explicit refusal
+/// counts: when the probe cannot run (a full disk, say) the answer is no, so
+/// existing data is never abandoned over a passing problem.
+#[cfg(any(target_os = "android", test))]
+fn file_locks_fail(dir: &std::path::Path) -> bool {
+    let path = dir.join(".lock-probe");
+    let Ok(file) = fs::File::create(&path) else {
+        return false;
+    };
+    let refused = matches!(file.try_lock(), Err(fs::TryLockError::Error(_)));
+    let _ = fs::remove_file(&path);
+    refused
+}
+
 fn default_semantic_model() -> String {
     "static".to_string()
 }
@@ -506,6 +591,33 @@ impl Default for KensakuConfig {
 }
 
 impl KensakuConfig {
+    /// Android is always one normal window — there is no tray or global
+    /// hotkey to summon a hidden one, so "launcher" mode froze the app on a
+    /// white screen at every relaunch (2026-12 phone test). The phone also
+    /// never installs desktop releases. Clamp whatever a config file says.
+    #[cfg(target_os = "android")]
+    pub(crate) fn normalize_platform(&mut self) -> bool {
+        self.clamp_to_mobile()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn normalize_platform(&mut self) -> bool {
+        false
+    }
+
+    /// Resets the desktop-only choices. Returns whether anything changed.
+    /// Compiled on every platform so the rule is unit-tested on the host.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    fn clamp_to_mobile(&mut self) -> bool {
+        let changed = self.app_mode != "app" || self.auto_update || self.auto_install_updates;
+        if changed {
+            self.app_mode = "app".to_string();
+            self.auto_update = false;
+            self.auto_install_updates = false;
+        }
+        changed
+    }
+
     /// Resolves Kensaku's data/config directory.
     ///
     /// Precedence:
@@ -513,11 +625,16 @@ impl KensakuConfig {
     ///    Nix/Flatpak/packagers).
     /// 2. Portable mode: if a `portable` or `kensaku.portable` marker file
     ///    sits next to the executable, everything lives in `<exe_dir>/data`.
-    /// 3. The platform default (`~/.config/kensaku`, `%APPDATA%\\kensaku`, …).
+    /// 3. The platform default (`~/.config/kensaku`, `%APPDATA%\\kensaku`, …;
+    ///    on Android the app-specific external dir, shown in Doctor).
     pub fn config_dir() -> PathBuf {
         let env_dir = std::env::var_os("KENSAKU_DATA_DIR");
         let exe_path = std::env::current_exe().ok();
-        resolve_config_dir(env_dir.as_deref(), exe_path.as_deref(), dirs::config_dir())
+        resolve_config_dir(
+            env_dir.as_deref(),
+            exe_path.as_deref(),
+            platform_config_dir(),
+        )
     }
 
     pub fn config_path() -> PathBuf {
@@ -662,10 +779,22 @@ impl KensakuConfig {
         }
     }
 
+    /// Loads the config, clamped to what this platform can actually do.
     pub fn load() -> Self {
+        let (mut cfg, from_disk) = Self::load_inner();
+        // Persist the clamp only over a config that was actually read: saving
+        // defaults after a failed read would wipe the user's settings.
+        if cfg.normalize_platform() && from_disk {
+            let _ = cfg.save();
+        }
+        cfg
+    }
+
+    /// The config plus whether it came from a readable file (not defaults).
+    fn load_inner() -> (Self, bool) {
         let path = Self::config_path();
         if !path.exists() {
-            return Self::default();
+            return (Self::default(), false);
         }
 
         let content = match fs::read_to_string(&path) {
@@ -676,7 +805,7 @@ impl KensakuConfig {
                     path.display(),
                     e
                 );
-                return Self::default();
+                return (Self::default(), false);
             }
         };
 
@@ -685,7 +814,7 @@ impl KensakuConfig {
                 if migrated {
                     let _ = cfg.save();
                 }
-                cfg
+                (cfg, true)
             }
             Err(e) => {
                 // Preserve the unreadable file instead of silently discarding
@@ -708,7 +837,7 @@ impl KensakuConfig {
                         copy_err
                     ),
                 }
-                Self::default()
+                (Self::default(), false)
             }
         }
     }
@@ -783,6 +912,73 @@ impl KensakuConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_update_keeps_working_data_where_it_is() {
+        let root = temp_dir("android-base-keep");
+        let (external, internal) = (root.join("ext"), root.join("int"));
+        fs::create_dir_all(external.join("kensaku")).unwrap();
+        fs::write(external.join("kensaku/config.json"), "old").unwrap();
+
+        let base = choose_android_base(Some(external.clone()), internal.clone(), file_locks_fail);
+        assert_eq!(base, external);
+        assert!(external.join("kensaku/config.json").is_file());
+        assert!(!external.join("kensaku/.lock-probe").exists());
+        assert!(!internal.exists());
+        // A probe that cannot run is not a reason to abandon the data.
+        assert!(!file_locks_fail(&root.join("missing")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn android_update_carries_settings_off_storage_without_locks() {
+        let root = temp_dir("android-base-move");
+        let (external, internal) = (root.join("ext"), root.join("int"));
+        fs::create_dir_all(external.join("kensaku")).unwrap();
+        fs::write(external.join("kensaku/config.json"), "old").unwrap();
+
+        let choose = || choose_android_base(Some(external.clone()), internal.clone(), |_| true);
+        assert_eq!(choose(), internal);
+        let new_config = internal.join("kensaku/config.json");
+        assert_eq!(fs::read_to_string(&new_config).unwrap(), "old");
+        // After a reset the old settings must stay gone.
+        fs::remove_file(&new_config).unwrap();
+        assert_eq!(choose(), internal);
+        assert!(!new_config.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn android_fresh_install_uses_the_internal_dir() {
+        let root = temp_dir("android-base-fresh");
+        let internal = root.join("int");
+        let base = choose_android_base(Some(root.join("ext")), internal.clone(), |_| false);
+        assert_eq!(base, internal);
+        assert_eq!(
+            choose_android_base(None, internal.clone(), |_| false),
+            internal
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mobile_clamp_resets_a_saved_launcher_config() {
+        let mut cfg = KensakuConfig {
+            is_setup_complete: true,
+            app_mode: "launcher".to_string(),
+            auto_update: true,
+            auto_install_updates: true,
+            ..KensakuConfig::default()
+        };
+        assert!(cfg.clamp_to_mobile());
+        assert_eq!(cfg.app_mode, "app");
+        assert!(!cfg.auto_update && !cfg.auto_install_updates);
+        assert!(
+            cfg.is_setup_complete,
+            "the clamp must not touch other settings"
+        );
+        assert!(!cfg.clamp_to_mobile(), "a clamped config needs no save");
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
